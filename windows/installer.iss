@@ -1,10 +1,9 @@
-; Maille's Windows installer (Inno Setup 6). CI builds it after the release build:
+; Maille's Windows installer (Inno Setup 6). Run scripts/package-windows.ps1 after building:
 ;
 ;   ISCC /DAppVersion=0.1.26 /DSourceDir=<folder with maille.exe and the WebView2 setup> windows\installer.iss
 ;
 ; It installs for the signed-in user only, in %LOCALAPPDATA%\Programs\Maille: no
-; administrator password, and an update can run it again quietly (/VERYSILENT, and
-; /RELAUNCH=1 to open Maille after). Mail and settings live elsewhere (%APPDATA%\Maille)
+; administrator password. Mail and settings live elsewhere (%APPDATA%\Maille)
 ; and stay when Maille is uninstalled.
 
 #ifndef AppVersion
@@ -37,7 +36,7 @@ WizardStyle=modern
 SetupIconFile=..\assets\windows\maille.ico
 UninstallDisplayIcon={app}\maille.exe
 UninstallDisplayName=Maille
-OutputDir=..\target\installer
+OutputDir=..\dist
 OutputBaseFilename=Maille-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
@@ -48,13 +47,26 @@ RestartApplications=no
 ChangesAssociations=yes
 
 [Languages]
+Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+turkish.InstallingWebView=Microsoft Edge WebView2 kuruluyor...
+english.InstallingWebView=Installing Microsoft Edge WebView2...
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\maille.exe"; DestDir: "{app}"; Flags: ignoreversion
+; MSVC links the loader statically. GNU builds use Microsoft's redistributable DLL.
+#ifdef DynamicWebView
+Source: "{#SourceDir}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+Source: "..\LICENSE"; DestDir: "{app}"
+Source: "..\NOTICE.md"; DestDir: "{app}"
+Source: "..\APP_STORE_EXCEPTION.md"; DestDir: "{app}"
+Source: "..\docs\license-history\*.txt"; DestDir: "{app}\docs\license-history"
 ; The assistants' helper (src/bin/maille-mcp.rs), started by assistants from here.
 Source: "{#SourceDir}\maille-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Microsoft's WebView2 installer, run only on a PC without WebView2 (a few Windows 10s).
@@ -97,8 +109,8 @@ Root: HKCU; Subkey: "Software\Classes\Maille.eml\shell\open\command"; ValueType:
 Root: HKCU; Subkey: "Software\Classes\.eml\OpenWithProgids"; ValueType: none; ValueName: "Maille.eml"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2..."; Check: NeedsWebView2; Flags: waituntilterminated
-Filename: "{app}\maille.exe"; Description: "Open Maille"; Flags: nowait postinstall skipifsilent
+Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "{cm:InstallingWebView}"; Check: NeedsWebView2; Flags: waituntilterminated
+Filename: "{app}\maille.exe"; Description: "{cm:LaunchProgram,Maille}"; Flags: nowait postinstall skipifsilent
 ; Allow an explicit /RELAUNCH=1 for a silent install.
 Filename: "{app}\maille.exe"; Flags: nowait; Check: RelaunchAsked
 
