@@ -1,0 +1,3678 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'">
+<style>
+@font-face { font-family: Geist; font-weight: 400; src: url(data:font/ttf;base64,__REGULAR__); }
+@font-face { font-family: Geist; font-weight: 700; src: url(data:font/ttf;base64,__BOLD__); }
+:root { --bg: #16151c; --text: #eeeef2; --dim: #8c8a99; --accent: #8b7cff; --line: rgba(255,255,255,.12); --shadow: rgba(0,0,0,.45); --max: none; --pad: 14px; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+body { font: 15px/1.6 Geist, -apple-system, BlinkMacSystemFont, sans-serif; -webkit-font-smoothing: antialiased; }
+#wrap { box-sizing: border-box; max-width: var(--max); margin: 0 auto; padding: var(--pad) var(--side, 20px) 28px; }
+#editor { outline: none; overflow-wrap: break-word; caret-color: var(--accent); }
+/* An empty field's hint, over its first line rather than in it: generated text on the
+   line puts WebKit's cursor beside it off the line's baseline. Left out of the line, the
+   field is an empty line like any other, its cursor where typing starts. The editor is
+   blank (`blank()`) with nothing in it or only the empty line WebKit leaves when
+   everything is deleted. */
+#editor, #source { position: relative; }
+#editor.blank { min-height: 1lh; }
+#editor.blank::before, #source:empty::before { content: attr(data-placeholder); position: absolute; top: 0; left: 0; right: 0; color: var(--dim); pointer-events: none; }
+#editor a, #quote a { color: var(--link, var(--accent)); }
+/* Highlighted text reads dark on its colour, as it does for whoever gets it. */
+#editor [style*="background-color"], #signature [style*="background-color"] { color: #202124; }
+/* What is being written in a colour the page all but hides (black on the dark theme):
+   drawn in the page's text colour, only on screen. */
+#editor [data-maille-dim], #signature [data-maille-dim] { color: var(--text) !important; }
+#editor blockquote:not([style]), #editor blockquote[style*="border-left"] { margin: 0 0 0 2px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--dim); }
+#editor ul, #editor ol { padding-left: 24px; margin: 4px 0; }
+#editor img { max-width: 100%; height: auto; border-radius: 4px; }
+/* A signature's pictures (Settings' signature editor, `signaturePictures`) stand in the
+   middle of their line, as the engine writes them; a message's stay on the baseline. */
+.sigpics #editor img { vertical-align: middle; }
+#editor table { border-collapse: collapse; }
+/* A width of its own (a size picked under it) holds, past the message's edge too. */
+#editor img[width] { max-width: none; }
+/* Picked alone, it shows its frame instead of the selection's tint; in a wider selection
+   it is tinted like the text. */
+#editor.picking img::selection { background: transparent; }
+#editor.picking, #editor.shortcaret { caret-color: transparent; }
+#textcaret { position: fixed; display: none; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; animation: blink 1.06s step-end infinite; }
+#textcaret.open { display: block; }
+@keyframes blink { 50% { opacity: 0; } }
+#editor .sig { color: var(--dim); }
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+#source { display: none; outline: none; min-height: 160px; white-space: pre-wrap; overflow-wrap: anywhere; caret-color: var(--accent); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; }
+#sighandle { display: none; align-items: center; gap: 6px; margin-top: 14px; padding: 2px 6px 2px 0; border: 0; border-radius: 6px; background: transparent; color: var(--dim); font: inherit; font-size: 12px; line-height: 16px; cursor: pointer; opacity: .75; }
+#sighandle:hover { opacity: 1; }
+#sighandle .dash { width: 22px; height: 1px; background: var(--line); }
+#sighandle svg { width: 10px; height: 10px; }
+#sighandle .label { display: none; }
+#sighandle.empty .label { display: inline; }
+/* The signature's block: on hover an outline, a faint fill and the chip that opens the menu
+   of signatures, so it reads as one thing you can click. Padded out into the margin, so the
+   text stays where it was. */
+#sigbox { display: none; position: relative; margin: 4px -10px 0; padding: 8px 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px transparent; transition: background-color .12s, box-shadow .12s; }
+#sigbox:hover { background: color-mix(in srgb, var(--text) 4%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
+#sigchip { position: absolute; top: 6px; right: 6px; display: flex; align-items: center; gap: 4px; max-width: 60%; padding: 2px 6px 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--dim); font: inherit; font-size: 12px; line-height: 16px; cursor: pointer; opacity: 0; transition: opacity .12s, color .12s, border-color .12s; }
+#sigchip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sigchip svg { flex: none; width: 10px; height: 10px; }
+#sigbox:hover #sigchip, #sigchip:focus-visible { opacity: 1; }
+#sigchip:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 28%, transparent); }
+@media (prefers-reduced-motion: reduce) { #sigbox, #sigchip { transition: none; } }
+/* Settings' Preview: the signature alone, as it is sent, nothing to click or edit. */
+#sigbox.preview { margin: 0; padding: 0; background: none !important; box-shadow: none !important; }
+#sigbox.preview #sigchip { display: none; }
+/* Edited for this message only: what is typed here never changes the saved signature. */
+#signature { outline: none; overflow-wrap: break-word; color: var(--text); caret-color: var(--accent); }
+#sigchip .edited { display: none; }
+#sigchip.edited .edited { display: inline; opacity: .75; }
+/* In its own colours, as it is sent (one the page all but hides is drawn in the page's,
+   `readable`). Links without a colour of their own are the message's. */
+#signature a { color: var(--link, var(--accent)); }
+#signature table { border-collapse: collapse; }
+#signature img { display: none; }
+/* At the size its width and height give it, as it is sent; its own size without them. */
+#signature img.maille-picture { display: inline-block; max-width: 100%; max-height: 160px; object-fit: contain; }
+/* One given a size (sized in the editor, Full width too) is shown at it, as it is sent;
+   the cap is for one that came without. */
+#signature img.maille-picture[width] { max-height: none; height: auto; }
+.maille-image { display: inline-block; padding: 0 6px; border: 1px solid var(--line) !important; border-radius: 4px; font-size: 11px; line-height: 16px; white-space: nowrap; }
+#more { display: none; margin-top: 12px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--dim); font: inherit; line-height: 18px; cursor: pointer; transition: color .12s, background-color .12s, border-color .12s; }
+#more:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 28%, transparent); background: color-mix(in srgb, var(--text) 7%, transparent); }
+@media (prefers-reduced-motion: reduce) { #more { transition: none; } }
+@keyframes reveal { from { opacity: 0; transform: translateY(8px); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+.reveal { animation: reveal 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) { .reveal { animation: none; } }
+#quote { display: none; outline: none; caret-color: var(--accent); margin-top: 10px; color: var(--dim); font-size: 14px; line-height: 22px; overflow-wrap: break-word; }
+#quote.open { display: block; }
+[data-maille-dim] { color: var(--dim) !important; }
+[data-maille-clear] { background-color: transparent !important; }
+a[data-maille-dim] { color: var(--link, var(--accent)) !important; }
+#linkbar, #altbar { position: fixed; display: none; gap: 6px; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: 0 14px 36px -6px var(--shadow); }
+#linkbar.open, #altbar.open { display: flex; }
+/* Under a link the cursor is in: where it goes, and Change or Remove (Gmail's). */
+#linkpop, #imgbar { position: fixed; display: none; align-items: center; gap: 8px; max-width: calc(100vw - 16px); padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 8px 24px -6px var(--shadow); font: 13px/18px Geist, -apple-system, sans-serif; color: var(--dim); white-space: nowrap; }
+#linkpop.open, #imgbar.open { display: flex; }
+#linkpop a, #linkpop button, #imgbar button { border: 0; padding: 0; background: none; font: inherit; color: var(--link, var(--accent)); cursor: pointer; text-decoration: none; }
+#linkpop a { overflow: hidden; text-overflow: ellipsis; }
+#linkpop a:hover, #linkpop button:hover, #imgbar button:hover { text-decoration: underline; }
+#linkpop .sep, #imgbar .sep { color: var(--line); }
+/* A picture in the message, picked: a frame with a handle at each corner to size it by
+   dragging, and under it its sizes, alt text and Remove (Gmail's). */
+/* The Beside/Inline button and its bar, spaced as the bar's own (Settings' signature editor). */
+#imgplace { display: contents; }
+#imgbar button.on { color: var(--text); font-weight: 700; cursor: default; text-decoration: none; }
+#dropcaret { position: fixed; display: none; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
+#dropcaret.open { display: block; }
+#imgframe { position: fixed; display: none; box-sizing: border-box; border: 1px solid var(--accent); pointer-events: none; }
+#imgframe.open { display: block; }
+#imgframe i { position: absolute; width: 8px; height: 8px; border: 1px solid var(--bg); border-radius: 2px; background: var(--accent); pointer-events: auto; touch-action: none; }
+#imgframe .nw { left: -5px; top: -5px; cursor: nwse-resize; }
+#imgframe .ne { right: -5px; top: -5px; cursor: nesw-resize; }
+#imgframe .sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+#imgframe .se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+/* The toolbar's menus (font, size, colours, alignment), dropped just under it. */
+.menu { position: fixed; top: 4px; display: none; max-height: calc(100vh - 8px); overflow-y: auto; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: 0 14px 36px -6px var(--shadow); color: var(--text); font: 15px/1.4 Geist, -apple-system, sans-serif; z-index: 2; }
+.menu.open { display: block; }
+.menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 14px 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.menu button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+/* Lucide's check, as everywhere else in the app, in the text's colour. */
+.menu button::before { content: ''; flex: none; width: 16px; height: 16px; }
+.menu button.on::before { background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px no-repeat; }
+#alignmenu button { padding: 6px 8px; }
+#alignmenu button::before { display: none; }
+#alignmenu button.on { background: color-mix(in srgb, var(--text) 12%, transparent); }
+#alignmenu svg { width: 16px; height: 16px; }
+#colormenu.open { display: flex; gap: 16px; padding: 10px 12px; }
+#colormenu .title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: var(--dim); font-size: 12px; }
+#colormenu .grid { display: grid; grid-template-columns: repeat(8, 16px); gap: 2px; }
+/* The message's own colour again. */
+#colormenu .reset { width: auto; padding: 2px; color: var(--dim); }
+#colormenu .reset:hover { color: var(--text); }
+#colormenu .reset svg { display: block; width: 14px; height: 14px; }
+#colormenu .reset::before { display: none; }
+#colormenu .grid button { width: 16px; height: 16px; padding: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--line); }
+#colormenu .grid button::before { display: none; }
+/* The greys and the bright colours stand apart from the shades, as in Gmail. */
+#colormenu .grid button:nth-child(-n+16) { margin-bottom: 5px; }
+#colormenu .grid button:hover { outline: 2px solid var(--text); outline-offset: 0; }
+#colormenu .grid button.on { outline: 2px solid var(--link, var(--accent)); }
+/* Writing help changes the message itself: a light goes over it while the model reads, then
+   the words and lines it changed are marked and a bar asks whether to keep them. The marks are drawn under the text, never in it: what is sent has none. */
+#wrap { position: relative; z-index: 0; }
+#marks, #marks i { position: absolute; pointer-events: none; }
+#marks { inset: 0; z-index: -1; }
+#marks i { border-radius: 5px; background: color-mix(in srgb, var(--mint, var(--accent)) 24%, transparent); transition: background-color .2s; }
+#marks i.cur { background: color-mix(in srgb, var(--mint, var(--accent)) 44%, transparent); }
+#marks i.off { background: none; border-radius: 0; border-bottom: 2px dotted var(--dim); }
+#marks.land i { animation: land .45s ease-out backwards; }
+#marks.leave { opacity: 0; transition: opacity .8s; }
+#marks.wait i { animation: wait 1.2s ease-in-out infinite alternate; }
+@keyframes land { from { opacity: 0; } }
+@keyframes wait { from { opacity: .35; } }
+/* How strong the light is, so that it fades away once the answer is there. */
+@property --glow { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
+#editor.lit { --glow: 100%; -webkit-text-fill-color: transparent; background: linear-gradient(100deg, var(--text) 0 38%, color-mix(in srgb, #5e81ac var(--glow), var(--text)) 45%, color-mix(in srgb, #b06a9b var(--glow), var(--text)) 50%, color-mix(in srgb, #d08770 var(--glow), var(--text)) 55%, var(--text) 62%) 100% 0 / 280% 100%; -webkit-background-clip: text; background-clip: text; animation: light 1.9s linear infinite; }
+#editor.lit:not(.dim) { caret-color: transparent; }
+#editor.lit.dim { --glow: 0%; transition: --glow .4s ease-out; }
+/* What has a colour of its own keeps it: it would jump back to it at the end.
+   The opacity keeps the light's dark from showing at the edges of its letters. */
+#editor.lit :is(a, font[color], [style*="color"]) { -webkit-text-fill-color: currentcolor; opacity: .999; }
+@keyframes light { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.fixing #wrap { padding-bottom: 84px; }
+#fixbar, #fixpop { position: fixed; z-index: 1; display: none; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--bg); box-shadow: 0 10px 28px -8px var(--shadow); font: 14px/20px Geist, -apple-system, sans-serif; color: var(--text); }
+#fixbar { left: 50%; bottom: 14px; transform: translateX(-50%); flex-wrap: wrap; justify-content: center; box-sizing: border-box; width: max-content; max-width: calc(100vw - 20px); padding: 6px; border-radius: 14px; }
+#fixbar.open, #fixpop.open { display: flex; }
+#fixpop { gap: 10px; padding: 5px 5px 5px 12px; border-radius: 11px; white-space: nowrap; }
+#fixwas { overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+#fixwas:empty { display: none; }
+#fixpop:has(#fixwas:empty) { padding-left: 5px; }
+/* Whole lines, as they were. */
+#fixwas.lines { max-width: 380px; max-height: 180px; overflow-y: auto; white-space: normal; overflow-wrap: anywhere; }
+#fixwas.lines :is(ul, ol) { margin: 0; padding-left: 20px; }
+#fixwas.lines :is(h1, h2, h3) { margin: 0; font-size: inherit; }
+#fixwas.lines img { max-width: 100%; max-height: 60px; height: auto; }
+#fixwas.off { color: var(--rose, var(--dim)); text-decoration: line-through; }
+/* Where its new links go. */
+#fixto { overflow: hidden; text-overflow: ellipsis; max-width: 260px; color: var(--dim); }
+#fixto:empty { display: none; }
+#fixbusy { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#fixsay { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 6px; font-weight: 700; }
+#fixsay.long { font-weight: 400; }
+#fixsay svg { flex: none; width: 16px; height: 16px; color: var(--mint, var(--accent)); }
+/* The words asked for: typed in the bar, then lit there while they are worked on. */
+#fixbar input { box-sizing: border-box; width: 330px; min-width: 0; flex: 0 1 auto; height: 32px; margin-left: -4px; padding: 0 8px 0 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+#fixbar input::placeholder { color: var(--dim); opacity: 1; }
+#fixbar.ask { flex-wrap: nowrap; }
+#fixbar.ask #fixsay { padding-right: 0; }
+#fixsay .asked { width: min(330px, 50vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; -webkit-text-fill-color: transparent; background: linear-gradient(100deg, var(--text) 0 38%, #5e81ac 45%, #b06a9b 50%, #d08770 55%, var(--text) 62%) 100% 0 / 280% 100%; -webkit-background-clip: text; background-clip: text; animation: light 1.9s linear infinite; }
+#fixbar .gone { position: absolute; left: 36px; pointer-events: none; font-weight: 400; white-space: nowrap; }
+#fixbar button:disabled { opacity: .4; cursor: default; }
+#fixbar .sep { width: 1px; height: 20px; margin: 0 4px; background: var(--line); }
+@media (max-width: 500px) { #fixbar .sep { display: none; } }
+#fixbar button, #fixpop button { box-sizing: border-box; min-height: 32px; padding: 5px 13px; border: 1px solid transparent; border-radius: 9px; background: none; color: inherit; font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; }
+#fixbar button:hover, #fixpop button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+#fixbar button:focus-visible, #fixpop button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#fixbar button[aria-pressed=true] { background: color-mix(in srgb, var(--text) 12%, transparent); }
+#fixbar button.icon { display: grid; place-items: center; width: 32px; padding: 0; }
+#fixbar button.icon svg { width: 16px; height: 16px; }
+#fixbar button.main { border: 0; background: var(--primary, var(--accent)); color: var(--onprimary, #fff); }
+#fixbar button.main:hover { filter: brightness(.92); }
+#fixpop button, #fixbar button.second { border-color: var(--line); background: color-mix(in srgb, var(--text) 5%, transparent); }
+@media (prefers-reduced-motion: reduce) {
+  #marks i, #marks.leave, #editor.lit.dim, #fixsay .asked { animation: none !important; transition: none; }
+  #fixsay .asked { -webkit-text-fill-color: currentcolor; background: none; }
+  #editor.lit { animation: none; background: none; -webkit-text-fill-color: currentColor; opacity: .55; }
+}
+#url, #alt { width: 280px; border: 0; outline: none; background: transparent; color: var(--text); font: 13px Geist, -apple-system, sans-serif; padding: 4px 6px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="marks" aria-hidden="true"></div>
+  <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="__BODY_LABEL__" aria-placeholder="__BODY_PLACEHOLDER__" spellcheck="true" autocorrect="off" writingsuggestions="false" data-placeholder="__BODY_PLACEHOLDER__"></div>
+  <div id="source" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="__SOURCE_PLACEHOLDER__" spellcheck="false" autocorrect="off" autocapitalize="off" writingsuggestions="false" data-placeholder="__SOURCE_PLACEHOLDER__"></div>
+  <button id="sighandle" title="__SIGNATURE_TIP__"><span class="dash"></span><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5 5 6.5 8 3.5"/></svg><span class="label">__SIGNATURE_ADD__</span></button>
+  <div id="sigbox"><div id="signature" contenteditable="true" role="textbox" aria-multiline="true" aria-label="__SIGNATURE_LABEL__" spellcheck="true" autocorrect="off" writingsuggestions="false"></div><button id="sigchip" title="__SIGNATURE_TIP__"><span class="name"></span><span class="edited">__SIGNATURE_EDITED__</span><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5 5 6.5 8 3.5"/></svg></button></div>
+  <button id="more" title="__QUOTE_TIP__">•••</button>
+  <div id="quote" contenteditable="true" role="textbox" aria-multiline="true" aria-label="__QUOTE_LABEL__" spellcheck="true" autocorrect="off" writingsuggestions="false"></div>
+</div>
+<div id="linkpop"><span>__LINK_GO__</span><a id="linkurl" href="#"></a><span class="sep">|</span><button id="linkchange">__LINK_CHANGE__</button><span class="sep">|</span><button id="linkremove">__LINK_REMOVE__</button></div>
+<div id="dropcaret"></div>
+<div id="textcaret"></div>
+<div id="imgframe"><i class="nw"></i><i class="ne"></i><i class="sw"></i><i class="se"></i></div>
+<div id="imgbar"><button data-size="small">__IMAGE_SMALL__</button><span class="sep">|</span><button data-size="fit">__IMAGE_FIT__</button><span class="sep">|</span><button data-size="original">__IMAGE_ORIGINAL__</button><span class="sep">|</span><button data-size="full">__IMAGE_FULL__</button><span class="sep">|</span><span id="imgplace"><button data-beside="__IMAGE_BESIDE__" data-inline="__IMAGE_INLINE__"></button><span class="sep">|</span></span><button id="imgalt" data-add="__IMAGE_ALT__" data-edit="__IMAGE_ALT_EDIT__">__IMAGE_ALT__</button><span class="sep">|</span><button id="imgremove">__IMAGE_REMOVE__</button></div>
+<div id="fontmenu" class="menu" role="menu" aria-label="__MENU_FONT__">
+  <button data-font="Arial, Helvetica, sans-serif" style="font-family: Arial, Helvetica, sans-serif">__FONT_SANS__</button>
+  <button data-font="'Times New Roman', Times, serif" style="font-family: 'Times New Roman', Times, serif">__FONT_SERIF__</button>
+  <button data-font="'Courier New', Courier, monospace" style="font-family: 'Courier New', Courier, monospace">__FONT_FIXED__</button>
+  <button data-font="'Arial Black', Arial, sans-serif" style="font-family: 'Arial Black', Arial, sans-serif">__FONT_WIDE__</button>
+  <button data-font="'Arial Narrow', Arial, sans-serif" style="font-family: 'Arial Narrow', Arial, sans-serif">__FONT_NARROW__</button>
+</div>
+<div id="sizemenu" class="menu" role="menu" aria-label="__MENU_SIZE__">
+  <button data-size="1" style="font-size: x-small">__SIZE_SMALL__</button>
+  <button data-size="3" style="font-size: 15px">__SIZE_NORMAL__</button>
+  <button data-size="4" style="font-size: large">__SIZE_LARGE__</button>
+  <button data-size="6" style="font-size: xx-large; line-height: 1.2">__SIZE_HUGE__</button>
+</div>
+<div id="colormenu" class="menu" role="menu" aria-label="__MENU_COLOR__" data-names="__COLOR_GRAY__|__COLOR_RED__|__COLOR_ORANGE__|__COLOR_YELLOW__|__COLOR_GREEN__|__COLOR_TEAL__|__COLOR_BLUE__|__COLOR_PURPLE__|__COLOR_PINK__">
+  <div><div class="title">__COLOR_BACK__<button class="reset" data-reset="hiliteColor" title="__COLOR_DEFAULT__"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M22 2 2 22"/></svg></button></div><div class="grid" data-command="hiliteColor"></div></div>
+  <div><div class="title">__COLOR_TEXT__<button class="reset" data-reset="foreColor" title="__COLOR_DEFAULT__"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M22 2 2 22"/></svg></button></div><div class="grid" data-command="foreColor"></div></div>
+</div>
+<div id="alignmenu" class="menu" role="menu" aria-label="__MENU_ALIGN__">
+  <button data-align="justifyLeft" title="__ALIGN_LEFT__"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 5H3M15 12H3M17 19H3"/></svg></button>
+  <button data-align="justifyCenter" title="__ALIGN_CENTER__"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 5H3M17 12H7M19 19H5"/></svg></button>
+  <button data-align="justifyRight" title="__ALIGN_RIGHT__"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 5H3M21 12H9M21 19H7"/></svg></button>
+</div>
+<div id="fixpop" role="group" aria-label="__FIX_WORD__"><span id="fixwas"></span><span id="fixto" dir="ltr"></span><button id="fixswap" data-back="__FIX_BACK__" data-again="__FIX_AGAIN__" data-edit-again="__EDIT_AGAIN__" data-out="__EDIT_OUT__"></button></div>
+<div id="fixbar" role="group" aria-label="__FIX_NAME__" data-name="__FIX_NAME__" data-word="__FIX_WORD__" data-working="__FIX_WORKING__" data-stop="__FIX_STOP__" data-previous="__FIX_PREVIOUS__" data-next="__FIX_NEXT__" data-original="__FIX_ORIGINAL__" data-refuse="__FIX_REFUSE__" data-accept="__FIX_ACCEPT__" data-accepted="__FIX_ACCEPTED__" data-refused="__FIX_REFUSED__" data-none="__FIX_NONE__" data-undo="__FIX_UNDO__" data-close="__FIX_CLOSE__" data-edit-name="__EDIT_NAME__" data-edit-word="__EDIT_WORD__" data-edit-working="__EDIT_WORKING__" data-edit-previous="__EDIT_PREVIOUS__" data-edit-next="__EDIT_NEXT__" data-edit-accepted="__EDIT_ACCEPTED__" data-edit-none="__EDIT_NONE__"><span id="fixsay" role="status"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0zM20 3v4M22 5h-4"/></svg><span id="fixbusy"></span><span></span></span><span id="fixdo" style="display: contents"></span></div>
+<div id="linkbar"><input id="url" aria-label="__LINK_PLACEHOLDER__" placeholder="__LINK_PLACEHOLDER__" autocomplete="off" spellcheck="false"></div>
+<div id="altbar"><input id="alt" aria-label="__IMAGE_ALT__" placeholder="__IMAGE_ALT_PLACEHOLDER__" autocomplete="off"></div>
+<script nonce="__NONCE__">
+(() => {
+  const editor = document.getElementById('editor');
+  const source = document.getElementById('source');
+  const handle = document.getElementById('sighandle');
+  const sig = document.getElementById('signature');
+  const sigbox = document.getElementById('sigbox');
+  const chip = document.getElementById('sigchip');
+  const more = document.getElementById('more');
+  const quote = document.getElementById('quote');
+  const bar = document.getElementById('linkbar');
+  const url = document.getElementById('url');
+  let session = 0;
+  // Tab out of the editor (Settings' signature): at the top level Tab goes to the next
+  // control instead of typing a tab.
+  let tabLeaves = false;
+  // Inline pasted images are enabled only in the message composer, never in Settings'
+  // signature text editor (which strips non-remote images on save).
+  let allowImages = false;
+  // A signature's pictures (Settings' signature editor): centred on their line, and one may
+  // stand beside the text after it (`beside`).
+  let sigPictures = false;
+  const images = new Map();
+  const DATA_IMG = /^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+\/=]+$/i;
+  const REF_IMG = /^maille-img:([a-z0-9_-]{1,64})$/i;
+  let saved = null;
+  // Where the toolbar and the link bar act: the message, or the signature (edited for this
+  // message) when the cursor was last there.
+  let field = null;
+
+  const post = (message) => window.ipc.postMessage(JSON.stringify(message));
+
+  // Text put in as typed, at the cursor. WebKit types each line of it on its own and tells
+  // of every one, so what follows an edit (the whole message read again) ran twice a line
+  // and a long paste froze the page. It is told of once, at the end. Typing slows with each
+  // line too, so a long text on an empty line goes in whole, as the lines typing would make.
+  const LONG = 50;
+  let inserting = false;
+  window.addEventListener('input', (event) => { if (inserting) event.stopImmediatePropagation(); }, true);
+  function insertText(text) {
+    const lines = String(text).split(/\r\n|\r|\n/);
+    if (lines.length === 1) return document.execCommand('insertText', false, lines[0]);
+    const into = document.activeElement;
+    const whole = lines.length > LONG && emptyLine(into);
+    inserting = true;
+    try {
+      if (whole) document.execCommand('insertHTML', false, lines.map(lineHtml).join(''));
+      else document.execCommand('insertText', false, lines.join('\n'));
+    } finally {
+      inserting = false;
+    }
+    into.dispatchEvent(new InputEvent('input', { inputType: 'insertText', bubbles: true }));
+  }
+  // Whether the cursor in `into` is on an empty line with no formatting to carry on: not in
+  // a list, a quote, a table or styled text, nor about to type in bold.
+  function emptyLine(into) {
+    const selection = window.getSelection();
+    if (into === source || !into.isContentEditable || !selection.isCollapsed) return false;
+    let line = selection.anchorNode;
+    if (!line || !into.contains(line)) return false;
+    if (line.nodeType !== 1 || line.tagName === 'BR') line = line.parentNode;
+    if (line.textContent || line.querySelector('img, hr, table, li') || line.querySelectorAll('br').length > 1) return false;
+    for (let at = line; at !== into; at = at.parentNode) {
+      if (!/^(DIV|P)$/.test(at.tagName) || at.getAttribute('style')) return false;
+    }
+    return !['bold', 'italic', 'underline', 'strikeThrough'].some((name) => document.queryCommandState(name));
+  }
+  // A line as typing leaves it: spaces HTML would drop are kept, and so are tabs.
+  const lineHtml = (line) => {
+    const div = document.createElement('div');
+    div.textContent = line.replace(/^ | (?= |$)/g, '\u00a0');
+    return `<div>${div.innerHTML.replace(/\t+/g, '<span style="white-space:pre">$&</span>') || '<br>'}</div>`;
+  };
+
+  // The app's shortcuts the page runs itself, as the app writes keys ("cmd-shift-f"); the
+  // app sends the ones in effect (Settings › Shortcuts) with every load.
+  let keys = {
+    send: ['cmd-enter', 'ctrl-enter'], save: ['cmd-s', 'ctrl-s'],
+    full: ['cmd-shift-f', 'ctrl-shift-f'], bold: ['cmd-b', 'ctrl-b'],
+    italic: ['cmd-i', 'ctrl-i'], underline: ['cmd-u', 'ctrl-u'], link: ['cmd-k', 'ctrl-k'],
+    plain: ['cmd-shift-v', 'alt-cmd-shift-v', 'ctrl-shift-v'], ai: ['cmd-j', 'ctrl-j'],
+    discard: ['cmd-shift-backspace', 'ctrl-shift-backspace'],
+  };
+  const NAMES = {
+    enter: 'enter', backspace: 'backspace', delete: 'delete', tab: 'tab', ' ': 'space',
+    arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right',
+    home: 'home', end: 'end', pageup: 'pageup', pagedown: 'pagedown',
+  };
+  // The key pressed, as the app names it: a letter or digit by its place on the keyboard
+  // (so ⇧7 is "7", not "&"), anything else by what it types.
+  const pressed = (event) => {
+    const code = event.code || '';
+    if (code.startsWith('Key')) return code.slice(3).toLowerCase();
+    if (code.startsWith('Digit')) return code.slice(5);
+    const key = event.key.toLowerCase();
+    return NAMES[key] || key;
+  };
+  const is = (event, name) => (keys[name] || []).some((spelled) => {
+    const parts = spelled.split('-');
+    let key = parts.pop();
+    if (key === '' && parts[parts.length - 1] === '') { parts.pop(); key = '-'; }
+    const has = (m) => parts.includes(m);
+    return event.metaKey === has('cmd') && event.ctrlKey === has('ctrl')
+      && event.altKey === has('alt') && event.shiftKey === has('shift')
+      && pressed(event) === key;
+  });
+
+  // Only plain formatting survives, whatever is loaded or pasted: no styles, classes,
+  // images, scripts, frames or forms. Links keep http, https and mailto targets only.
+  const KEEP = new Set(['P', 'DIV', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'A',
+    'UL', 'OL', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'PRE', 'CODE', 'SPAN', 'FONT']);
+  // The toolbar's formatting, kept from inline styles: colours, font, size, alignment and
+  // indents. Nothing that could load (a url) is.
+  const STYLE = /^(color|background-color|font-(family|size|weight|style)|text-align|text-decoration(-line)?|(margin|padding)(-(top|right|bottom|left))?|border(-(top|right|bottom|left))?(-(width|style|color))?)$/;
+  // A draft's own layout (Edit draft): its tables, with their sizes, colours, borders and
+  // corners, so what was saved goes out as it was. Pasted or dropped HTML keeps its tables
+  // too, the rest still comes in plain, and nothing kept can load (no `background` picture,
+  // no url).
+  const LAYOUT = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION', 'COLGROUP', 'COL']);
+  const LAYOUT_ATTR = ['width', 'height', 'align', 'valign', 'bgcolor', 'border', 'cellpadding', 'cellspacing', 'colspan', 'rowspan', 'span'];
+  const LAYOUT_STYLE = /^(border(-(top|bottom)-(left|right))?-radius|(min-|max-)?(width|height)|line-height|vertical-align|border-(collapse|spacing)|table-layout|white-space)$/;
+  function keepStyle(from, to, layout = false) {
+    for (const name of Array.from(from.style || [])) {
+      const value = from.style.getPropertyValue(name);
+      if ((STYLE.test(name) || (layout && LAYOUT_STYLE.test(name))) && !/url\(|expression|image-set|\\/i.test(value)) to.style.setProperty(name, value);
+    }
+    if (to.tagName !== 'FONT') return;
+    const [face, size, color] = ['face', 'size', 'color'].map((a) => from.getAttribute(a));
+    if (face && /^[\w ,'"-]+$/.test(face)) to.setAttribute('face', face);
+    if (size && /^[1-7]$/.test(size)) to.setAttribute('size', size);
+    if (color && /^#?\w+$/.test(color)) to.setAttribute('color', color);
+  }
+  const DROP = new Set(['SCRIPT', 'STYLE', 'HEAD', 'TITLE', 'META', 'LINK', 'TEMPLATE', 'IFRAME',
+    'OBJECT', 'EMBED', 'SVG', 'MATH', 'NOSCRIPT', 'IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'FORM',
+    'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA']);
+  const safeHref = (href) => {
+    const value = (href || '').trim();
+    return /^(https?:|mailto:)/i.test(value) ? value : null;
+  };
+  // A picture beside the text: a table of one row, the picture's cell and the text's
+  // (the engine's `signature::beside`, the only table the text editor keeps).
+  function besideTable() {
+    const table = document.createElement('table');
+    for (const [name, value] of [['border', '0'], ['cellpadding', '0'], ['cellspacing', '0']]) table.setAttribute(name, value);
+    const row = table.appendChild(document.createElement('tbody')).appendChild(document.createElement('tr'));
+    for (const pad of ['16px', '']) {
+      const cell = row.appendChild(document.createElement('td'));
+      cell.setAttribute('valign', 'middle');
+      if (pad) cell.style.paddingRight = pad;
+    }
+    return table;
+  }
+  // The picture's cell and the text's, when `table` is laid out so: one row of two cells.
+  function besideCells(table) {
+    const rows = table.rows;
+    return rows && rows.length === 1 && rows[0].cells.length === 2 ? Array.from(rows[0].cells) : null;
+  }
+  // The body of an inert document `html` is parsed in: nothing in it runs or loads. Held
+  // from before, as a picture or form named "body" in the HTML answers to `doc.body` after.
+  // A named form or picture answers in place of the page's own functions
+  // (`document.createElement`), and a named field in place of its form's, `removeAttribute`
+  // among them (so it is called from the prototype): none keeps its name.
+  const NAMED = 'form, img, embed, object, iframe, input, select, textarea, button, fieldset, output';
+  function parsed(html) {
+    const { body } = document.implementation.createHTMLDocument('');
+    body.innerHTML = html;
+    for (const el of body.querySelectorAll(NAMED)) {
+      for (const name of ['name', 'id']) Element.prototype.removeAttribute.call(el, name);
+    }
+    return body;
+  }
+  function clean(html, layout = false, tables = layout) {
+    const out = document.createDocumentFragment();
+    const walk = (from, into) => {
+      for (const node of Array.from(from.childNodes)) {
+        if (node.nodeType === 3) {
+          into.appendChild(document.createTextNode(node.textContent));
+        } else if (node.nodeType === 1 && node.tagName === 'IMG' && allowImages) {
+          const rawSrc = (node.getAttribute('src') || '').trim();
+          const refMatch = rawSrc.match(REF_IMG);
+          const refId = (node.getAttribute('data-maille-img') || (refMatch && refMatch[1]) || '').trim();
+          let resolved = null;
+          let keptId = null;
+          if (refId && images.has(refId)) {
+            resolved = images.get(refId);
+            keptId = refId;
+          } else if (DATA_IMG.test(rawSrc)) {
+            resolved = rawSrc;
+          }
+          if (resolved) {
+            const img = document.createElement('img');
+            img.setAttribute('src', resolved);
+            if (keptId) img.setAttribute('data-maille-img', keptId);
+            for (const attr of ['alt', 'width', 'height']) {
+              const val = node.getAttribute(attr);
+              if (val) img.setAttribute(attr, val);
+            }
+            into.appendChild(img);
+          }
+        } else if (node.nodeType === 1 && node.tagName === 'TABLE' && sigPictures && besideCells(node)) {
+          // A picture beside the text, laid out again as the page lays it out; any other
+          // table is taken apart, its contents kept.
+          const [pictureCell, textCell] = besideCells(node);
+          const laid = besideTable();
+          const [toPicture, toText] = besideCells(laid);
+          walk(pictureCell, toPicture);
+          walk(textCell, toText);
+          if (toPicture.querySelector('img')) into.appendChild(laid);
+          else { walk(pictureCell, into); walk(textCell, into); }
+        } else if (node.nodeType === 1 && !DROP.has(node.tagName)) {
+          const href = node.tagName === 'A' ? safeHref(node.getAttribute('href')) : null;
+          // A link to anywhere else keeps its text but stops being a link.
+          const table = tables && LAYOUT.has(node.tagName);
+          if ((KEEP.has(node.tagName) || table) && (node.tagName !== 'A' || href)) {
+            const el = document.createElement(node.tagName);
+            if (href) el.setAttribute('href', href);
+            if (node.tagName === 'DIV' && node.classList.contains('sig')) el.className = 'sig';
+            if (table) {
+              for (const name of LAYOUT_ATTR) {
+                const value = (node.getAttribute(name) || '').trim();
+                if (/^[\w#%.]{1,32}$/.test(value)) el.setAttribute(name, value);
+              }
+            }
+            keepStyle(node, el, layout || table);
+            walk(node, el);
+            into.appendChild(el);
+          } else {
+            walk(node, into);
+          }
+        }
+      }
+    };
+    walk(parsed(html), out);
+    return out;
+  }
+
+  // Quoted text whose colour barely shows on the page (black mail text on the dark theme,
+  // white on the light one) is drawn in the page's own: only on screen, never sent.
+  const DIM = 'data-maille-dim';
+  const parseRgb = (value) => (value.match(/[\d.]+/g) || []).map(Number);
+  const lum = ([r, g, b]) => [r, g, b].map((v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const backOf = (el) => {
+    for (let at = el; at; at = at.parentElement) {
+      const rgba = parseRgb(getComputedStyle(at).backgroundColor);
+      if (rgba.length === 3 || (rgba.length === 4 && rgba[3] > 0.5)) return rgba;
+    }
+    return parseRgb(getComputedStyle(document.body).backgroundColor);
+  };
+  // In what is being written only a colour that all but vanishes is (a black chosen on the
+  // dark theme): a red stays red. A dark grey or black on a dark page is held to the quote's
+  // measure: it is ordinary text pasted from a light page, and reads well where it is sent.
+  const grey = (rgb) => Math.max(...rgb) - Math.min(...rgb) < 24;
+  function readable(root = quote, least = root === quote ? 3 : 1.5) {
+    root.querySelectorAll(`[${DIM}]`).forEach((el) => el.removeAttribute(DIM));
+    if (root === quote || root === editor) clearLight(root);
+    for (const el of root.querySelectorAll('*')) {
+      const ink = parseRgb(getComputedStyle(el).color).slice(0, 3);
+      const [one, two] = [lum(ink), lum(backOf(el))];
+      const need = two <= 0.24 && grey(ink) ? 3 : least;
+      if ((Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05) < need) el.setAttribute(DIM, '');
+    }
+  }
+  // A light box in the quote (a signature or a reply on a white table), or in a draft's own
+  // layout, on the dark theme takes the page around it, as the reader darkens it: only on
+  // screen, never sent. One on a colour the mail painted itself stays, as do brand colours,
+  // pictures and highlights.
+  const CLEAR = 'data-maille-clear';
+  function clearLight(root) {
+    root.querySelectorAll(`[${CLEAR}]`).forEach((el) => el.removeAttribute(CLEAR));
+    const page = backOf(root);
+    if (lum(page) > 0.24) return;
+    for (const el of root.querySelectorAll('*')) {
+      const style = getComputedStyle(el);
+      const rgba = parseRgb(style.backgroundColor);
+      if (!(rgba.length === 3 || rgba[3] > 0.5) || style.display === 'inline' || el.tagName === 'IMG') continue;
+      if (backOf(el.parentElement).join() !== page.join()) continue;
+      const rgb = rgba.slice(0, 3);
+      if (lum(rgb) > 0.24 && Math.max(...rgb) - Math.min(...rgb) < 96) el.setAttribute(CLEAR, '');
+    }
+  }
+  const unmark = (root) => root.querySelectorAll(`[${DIM}], [${CLEAR}]`).forEach((el) => {
+    el.removeAttribute(DIM);
+    el.removeAttribute(CLEAR);
+  });
+  // What is sent, without what `readable` put in.
+  const bare = (root) => {
+    if (!root.querySelector(`[${DIM}], [${CLEAR}]`)) return root.innerHTML;
+    const copy = root.cloneNode(true);
+    unmark(copy);
+    return copy.innerHTML;
+  };
+  const quoteChanged = () => post({ t: 'quote', s: session, html: bare(quote), text: quote.innerText });
+
+  // What was written as it is sent: the editor copies the page's own colours and font into
+  // what it formats (a list, a colour beside one), which would send the theme's light text
+  // to a white page. Those are taken out, so the reader's own default shows; quotes get
+  // Gmail's quote bar, which a mail client draws only when told.
+  const QUOTE_STYLE = 'margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex';
+  function written() {
+    const copy = document.createElement('div');
+    copy.innerHTML = bare(editor);
+    // Pasted pictures go back to their `maille-img:<id>` placeholders: the app keeps their
+    // bytes, so typing never sends megabytes of base64 over the bridge on every keystroke.
+    for (const img of copy.querySelectorAll('img[data-maille-img]')) {
+      const id = img.getAttribute('data-maille-img');
+      if (id) img.setAttribute('src', 'maille-img:' + id);
+    }
+    return sendable(copy).innerHTML;
+  }
+  // `copy` (a detached copy of the editor's content) as it is sent or copied.
+  function sendable(copy) {
+    unmark(copy);
+    const page = getComputedStyle(editor);
+    const same = (a, b) => a.replace(/\s/g, '') === b.replace(/\s/g, '');
+    for (const el of Array.from(copy.querySelectorAll('[style]'))) {
+      if (el.style.color && same(el.style.color, page.color)) el.style.removeProperty('color');
+      if (el.style.backgroundColor && same(el.style.backgroundColor, getComputedStyle(document.body).backgroundColor)) el.style.removeProperty('background-color');
+      if (/geist/i.test(el.style.fontFamily)) el.style.removeProperty('font-family');
+      if (el.style.fontSize && same(el.style.fontSize, page.fontSize)) el.style.removeProperty('font-size');
+      if (!el.getAttribute('style').trim()) el.removeAttribute('style');
+    }
+    for (const el of Array.from(copy.querySelectorAll('span:not([style]), font:not([face]):not([size]):not([color])'))) {
+      if (!el.attributes.length) el.replaceWith(...el.childNodes);
+    }
+    copy.querySelectorAll('blockquote:not([style])').forEach((q) => q.setAttribute('style', QUOTE_STYLE));
+    return copy;
+  }
+
+  // Copied (or cut) from the message: its formatting goes with it, as it is sent, so not
+  // the theme's text colour or page. The formatting the selection sits in (a colour, a
+  // font, a link) is wrapped around it.
+  let copiedHere = ''; // The message's HTML copied last: pasted back, it is what the user chose.
+  function copied(event) {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    const into = [editor, quote, sig].find((f) => f.contains(range.commonAncestorContainer));
+    if (!into) return;
+    let content = range.cloneContents();
+    for (let at = range.commonAncestorContainer; at && at !== into; at = at.parentNode) {
+      if (at.nodeType !== 1 || !(at.tagName === 'A' || INLINE.has(at.tagName))) continue;
+      const wrap = at.cloneNode(false);
+      wrap.appendChild(content);
+      content = wrap;
+    }
+    const box = document.createElement('div');
+    box.appendChild(content);
+    event.preventDefault();
+    const html = sendable(box).innerHTML;
+    copiedHere = into === editor ? html : '';
+    event.clipboardData.setData('text/html', html);
+    event.clipboardData.setData('text/plain', selection.toString());
+    if (event.type === 'cut') {
+      document.execCommand('delete');
+      edited();
+    }
+  }
+  document.addEventListener('copy', copied);
+  document.addEventListener('cut', copied);
+  const changed = () => post({ t: 'change', s: session, html: written(), text: editor.innerText });
+  // No text and no picture: its hint shows.
+  const blank = () => editor.classList.toggle('blank', !editor.textContent.trim() && !editor.querySelector('img, li, hr, table'));
+  // Steps the page made itself (see `beginStep`), done, to undo, and undone, to redo: each
+  // is taken back only while the field is as it left it, so the browser's own steps around
+  // it are undone in order. One that holds an editing command (`runCommand`) hands that
+  // command back to the browser's Undo, so it is taken back only while the browser's
+  // history is where the step left it (`edits`): with a newer edit there, anywhere on
+  // the page, the browser's Undo has the say first.
+  const [undos, redos] = [[], []];
+  // The browser's own edits on the page, less those it undid: where its history stands.
+  let edits = 0;
+  const stepToUndo = (redo) => {
+    if (step) return null;
+    const stack = redo ? redos : undos;
+    const last = stack[stack.length - 1];
+    return last && (!last.parts.includes(NATIVE) || last.history === edits)
+      && bare(last.into) === (redo ? last.beforeHtml : last.afterHtml) ? last : null;
+  };
+  const state = () => post({
+    t: 'state',
+    s: session,
+    b: document.queryCommandState('bold'),
+    i: document.queryCommandState('italic'),
+    u: document.queryCommandState('underline'),
+    ul: document.queryCommandState('insertUnorderedList'),
+    ol: document.queryCommandState('insertOrderedList'),
+    st: document.queryCommandState('strikeThrough'),
+    un: document.queryCommandEnabled('undo') || !!stepToUndo(false),
+    re: document.queryCommandEnabled('redo') || !!stepToUndo(true),
+  });
+
+  // Back from Settings' Preview: the signature can be edited again, and the Preview's
+  // copy of it goes (Settings' Text tab edits it in the editor itself).
+  function leavePreview() {
+    if (sigbox.classList.contains('preview')) sigbox.style.display = 'none';
+    sig.contentEditable = 'true';
+    sigbox.classList.remove('preview');
+  }
+  // The field the cursor was last in: the signature, the quote, or else the message.
+  const target = () => (field === sig && sigbox.style.display !== 'none' ? sig
+    : field === quote && quote.classList.contains('open') ? quote : editor);
+  // Tells the app what changed in `target()`: the signature, the quote or the message.
+  const edited = () => {
+    if (target() === quote) {
+      quoteChanged();
+    } else if (target() === sig) {
+      chip.classList.add('edited');
+      post({ t: 'sigedit', s: session, html: signatureHtml() });
+    } else {
+      changed();
+    }
+  };
+  // Puts the cursor back where it was before a toolbar button took the focus. A live
+  // selection in that field is left alone.
+  function restore() {
+    const into = target();
+    const live = window.getSelection();
+    const inside = live.rangeCount && into.contains(live.anchorNode);
+    into.focus();
+    if (saved && !inside && into.contains(saved.startContainer)) {
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(saved);
+    }
+  }
+
+  function atStart() {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || !selection.isCollapsed) return false;
+    const before = document.createRange();
+    before.selectNodeContents(editor);
+    before.setEnd(selection.anchorNode, selection.anchorOffset);
+    return before.toString().length === 0 && !before.cloneContents().querySelector('br, div, p, li, img');
+  }
+
+  // A key the editor has nothing to do with goes back to the app, which would type it in as
+  // a box (an arrow's private character). These say when an arrow has nowhere to go: the
+  // moving end of the selection is at the very start (or end) of what is written.
+  function atEdge(forward, root = editor) {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || !root.contains(selection.focusNode)) return false;
+    const rest = document.createRange();
+    rest.selectNodeContents(root);
+    if (forward) rest.setStart(selection.focusNode, selection.focusOffset);
+    else rest.setEnd(selection.focusNode, selection.focusOffset);
+    if (rest.toString().length) return false;
+    // Only what is really there counts: a range copies the empty part of the line it ends
+    // in, and one line break after the cursor only holds the last line open.
+    const parts = rest.cloneContents();
+    if (parts.querySelector('img')) return false;
+    const breaks = parts.querySelectorAll('br').length;
+    return breaks === 0 || (forward && breaks === 1);
+  }
+  // The cursor is on the first line, which is empty: Backspace there has nothing before it
+  // for WebKit to join the line to, so it would stay (with more after it, or as the only
+  // line, its line break left behind).
+  function onEmptyFirstLine() {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || !selection.isCollapsed || !editor.contains(selection.anchorNode)) return false;
+    let line = selection.anchorNode === editor
+      ? editor.childNodes[selection.anchorOffset]
+      : selection.anchorNode;
+    while (line && line.parentNode !== editor) line = line.parentNode;
+    return !!line && line === editor.firstChild
+      && line.textContent.length === 0
+      && !(line.nodeType === 1 && line.querySelector('img'));
+  }
+  // A wheel turn the page has no room for (nothing to scroll that way under the pointer:
+  // at its top or bottom, or shorter than the view) goes to the app, so what holds the
+  // editor scrolls instead (Settings' page).
+  addEventListener('wheel', (event) => {
+    if (event.ctrlKey || !event.deltaY || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
+    const dy = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
+    let el = event.target instanceof Element ? event.target : event.target?.parentElement;
+    for (; el; el = el.parentElement) {
+      const scrolls = el === document.scrollingElement
+        || /(auto|scroll)/.test(getComputedStyle(el).overflowY);
+      if (!scrolls || el.scrollHeight <= el.clientHeight + 1) continue;
+      const room = dy < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+      if (room) return;
+    }
+    post({ t: 'wheel', dy });
+  }, { passive: true });
+
+  const BACK = ['ArrowLeft', 'ArrowUp'];
+  const ON = ['ArrowRight', 'ArrowDown'];
+  // On a Mac, Home, End and the Page keys scroll the message and leave the cursor be, as in
+  // Mail and TextEdit (⌘← and ⌘↑ move it). Elsewhere they move the cursor (Ctrl with Home
+  // or End to the message's top or bottom): the web view does that by itself.
+  const MAC = __MAC__;
+  const SCROLL = MAC ? { Home: -Infinity, End: Infinity, PageUp: -0.9, PageDown: 0.9 } : {};
+
+  // Where the link field opens under: the selection, or the cursor's line. A cursor on an
+  // empty line (a new message, before anything is typed) has no box of its own, so the
+  // line it is on stands in, one line tall: the field opens at the top of the message,
+  // not under the whole editor by the signature.
+  function caretLine(selection) {
+    const into = target();
+    const range = selection.rangeCount && into.contains(selection.getRangeAt(0).startContainer)
+      ? selection.getRangeAt(0) : null;
+    const rect = range && range.getBoundingClientRect();
+    if (rect && (rect.width || rect.height)) return rect;
+    let line = into;
+    if (range) {
+      const at = range.startContainer;
+      const child = at.nodeType === 1 ? at.childNodes[range.startOffset] : null;
+      // A line break has no box of its own worth using: the line it holds open does.
+      line = child && child.nodeType === 1 && child.nodeName !== 'BR'
+        ? child : (at.nodeType === 1 ? at : at.parentElement);
+    }
+    const box = line.getBoundingClientRect();
+    const style = getComputedStyle(line);
+    const height = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5 || 22;
+    const top = box.top + (line === into ? parseFloat(style.paddingTop) || 0 : 0);
+    return { left: box.left + (line === into ? parseFloat(style.paddingLeft) || 0 : 0), top, bottom: top + height };
+  }
+
+  // Keeps the cursor a line clear of the bottom (and top) as you type. WebKit scrolls only
+  // once the cursor has left the view, and then centres it, so the page would jump half a
+  // screen every few lines; kept in view, it moves a line at a time instead.
+  function keepCaret() {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || !editor.contains(selection.anchorNode)) return;
+    const rect = caretLine(selection);
+    const room = Math.max(rect.bottom - rect.top, 16);
+    const below = rect.bottom + room - window.innerHeight;
+    if (below > 0) window.scrollBy(0, below);
+    else if (rect.top - room < 0 && window.scrollY > 0) window.scrollBy(0, Math.max(rect.top - room, -window.scrollY));
+  }
+
+  // The link the bar was opened on, to change or take off as a whole.
+  let editing = null;
+  function openLink() {
+    linking = picked;
+    restore();
+    const selection = window.getSelection();
+    const anchor = selection.anchorNode && (selection.anchorNode.nodeType === 1
+      ? selection.anchorNode : selection.anchorNode.parentElement).closest('a');
+    editing = anchor && target().contains(anchor) ? anchor : null;
+    url.value = anchor ? anchor.getAttribute('href') || '' : '';
+    // From the link pop-up (Change), the field takes its place.
+    const from = pop.classList.contains('open') ? pop.getBoundingClientRect() : null;
+    const rect = from || caretLine(selection);
+    bar.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 310)) + 'px';
+    bar.style.top = (from ? from.top : Math.min(rect.bottom + 8, window.innerHeight - 50)) + 'px';
+    bar.classList.add('open');
+    pop.classList.remove('open');
+    url.focus();
+    url.select();
+  }
+
+  function closeLink(apply) {
+    bar.classList.remove('open');
+    if (apply) {
+      let value = url.value.trim();
+      if (value && !/^[a-z]+:/i.test(value)) {
+        value = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value) ? 'mailto:' + value : 'https://' + value;
+      }
+      restore();
+      const href = safeHref(value);
+      // A link the bar was opened on changes as a whole, however little of it was
+      // selected: its text is selected, then given the new address or none. Through the
+      // editing commands, so Undo takes it back.
+      if (editing && editing.isConnected && (!value || href)) {
+        const whole = document.createRange();
+        whole.selectNodeContents(editing);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(whole);
+        document.execCommand(value ? 'createLink' : 'unlink', false, value ? href : null);
+        selection.collapseToEnd();
+      } else if (!value) {
+        document.execCommand('unlink');
+      } else if (href) {
+        if (window.getSelection().isCollapsed) {
+          const a = document.createElement('a');
+          a.setAttribute('href', href);
+          a.textContent = href.replace(/^mailto:/i, '');
+          document.execCommand('insertHTML', false, a.outerHTML);
+        } else {
+          document.execCommand('createLink', false, href);
+        }
+      }
+      edited();
+    } else {
+      restore();
+    }
+    editing = null;
+    if (linking && linking.isConnected) pick(linking);
+    linking = null;
+  }
+
+  const COMMANDS = new Set(['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList',
+    'insertOrderedList', 'removeFormat', 'outdent', 'indent']);
+
+  // Clear formatting turns the selected text into plain text, as Gmail's does: no styles,
+  // links, lists or headings, a quote's lines starting with "> ", line breaks and pictures
+  // kept. The field is worked on as a copy and swapped in, and the same text stays
+  // selected. The browser's undo can't hold such a change (its insertHTML keeps the first
+  // line's heading), so Undo and Redo swap the field's own lines back and forth here, until
+  // the next edit; the browser's history then goes on from the lines it knows.
+  const INLINE = new Set(['SPAN', 'FONT', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'CODE', 'A']);
+  const BLOCK = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'UL', 'OL', 'PRE',
+    'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION']);
+  // An indent (the editor's own blockquote with a margin), not a quote.
+  const indent = (el) => /margin/.test(el.getAttribute('style') || '') && !/border-left/.test(el.getAttribute('style'));
+  // The lines of `from` as text and pictures.
+  function plainLines(from, pre = false) {
+    const lines = [[]];
+    const last = () => lines[lines.length - 1];
+    const breakLine = () => { if (last().length) lines.push([]); };
+    const walk = (node, pre) => {
+      for (const child of Array.from(node.childNodes)) {
+        if (child.nodeType === 3) {
+          const text = pre ? child.data : child.data.replace(/[ \t\n\r\f]+/g, ' ');
+          if (text.trim() || (text && last().length)) last().push(text);
+        } else if (child.nodeType !== 1) {
+          continue;
+        } else if (child.tagName === 'BR') {
+          lines.push([]);
+        } else if (child.tagName === 'IMG') {
+          last().push(child);
+        } else if (child.tagName === 'BLOCKQUOTE' && !indent(child)) {
+          breakLine();
+          if (!last().length) lines.pop();
+          for (const line of plainLines(child, pre)) lines.push(line.length ? ['> ', ...line] : ['>']);
+          lines.push([]);
+        } else if (BLOCK.has(child.tagName) || child.tagName === 'BLOCKQUOTE') {
+          breakLine();
+          walk(child, pre || child.tagName === 'PRE');
+          breakLine();
+        } else {
+          walk(child, pre);
+        }
+      }
+    };
+    walk(from, pre);
+    if (lines.length > 1 && !last().length) lines.pop();
+    return lines;
+  }
+  const endsOf = (range) => [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+  const select = ([startNode, startOffset, endNode, endOffset]) => {
+    const range = document.createRange();
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+  // The browser's Undo sees only its own editing commands. A change the page makes to a
+  // field itself (a clear, a picture's size, the tidying after a command) is recorded from
+  // `beginStep` to `endStep` as one step, which `undoStep` takes back or does again on the
+  // same nodes, so the browser's own steps before and after it still apply. Commands run
+  // within a step go through `runCommand`: the step keeps the page's changes either side of
+  // them, and Undo hands the command itself back to the browser. Records the watcher hands
+  // over between events (a picture resized by dragging) wait in `seen`.
+  const seen = [];
+  const watcher = new MutationObserver((records) => seen.push(...records));
+  const records = () => seen.splice(0).concat(watcher.takeRecords());
+  const NATIVE = 'native';
+  let step = null;
+  const selected = (into) => {
+    const selection = window.getSelection();
+    const range = selection.rangeCount && selection.getRangeAt(0);
+    return range && into.contains(range.commonAncestorContainer) ? endsOf(range) : null;
+  };
+  // What changed since the last look, as `swap` replays it; `readable`'s marks left out.
+  const changes = () => records()
+    .filter((r) => r.type !== 'attributes' || (r.attributeName !== DIM && r.attributeName !== CLEAR))
+    .map((r) => ({ type: r.type, at: r.target, name: r.attributeName, value: r.oldValue, added: Array.from(r.addedNodes), removed: Array.from(r.removedNodes), next: r.nextSibling, previous: r.previousSibling }));
+  function beginStep(into) {
+    step = { into, parts: [], beforeHtml: bare(into), beforeEnds: selected(into) };
+    watcher.observe(into, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
+  }
+  function runCommand(...args) {
+    if (!step) return document.execCommand(...args);
+    const before = changes();
+    if (before.length) step.parts.push(before);
+    const done = document.execCommand(...args);
+    if (records().length) step.parts.push(NATIVE);
+    return done;
+  }
+  function endStep() {
+    if (!step) return;
+    const last = changes();
+    if (last.length) step.parts.push(last);
+    watcher.disconnect();
+    // Only the browser's own commands changed it: its Undo has it all. Or the page alone
+    // changed nothing (alt text closed as it was): no step, and Redo keeps its own.
+    const afterHtml = bare(step.into);
+    const native = step.parts.includes(NATIVE);
+    if (step.parts.some((part) => part !== NATIVE) && (native || afterHtml !== step.beforeHtml)) {
+      undos.push({ ...step, afterHtml, afterEnds: selected(step.into), history: edits });
+      // Each keeps the field twice, pictures and all: the oldest go.
+      if (undos.length > 50) undos.shift();
+      redos.length = 0;
+    }
+    step = null;
+  }
+  // Another draft, or a field shown anew (`into`, else all): the steps were of what it held.
+  function forgetSteps(into) {
+    if (step && (!into || step.into === into)) {
+      watcher.disconnect();
+      records();
+      step = null;
+    }
+    for (const stack of [undos, redos]) {
+      const kept = into ? stack.filter((done) => done.into !== into) : [];
+      stack.splice(0, stack.length, ...kept);
+    }
+  }
+  // Takes back (or, `redo`, does again) a part's changes: last first when undoing.
+  function swap(part, redo) {
+    for (const change of redo ? part : [...part].reverse()) {
+      if (change.type === 'attributes') {
+        const now = change.at.getAttribute(change.name);
+        if (change.value === null) change.at.removeAttribute(change.name);
+        else change.at.setAttribute(change.name, change.value);
+        change.value = now;
+      } else if (change.type === 'characterData') {
+        [change.at.data, change.value] = [change.value, change.at.data];
+      } else {
+        const [out, back] = redo ? [change.removed, change.added] : [change.added, change.removed];
+        out.forEach((node) => node.remove());
+        if (change.next) change.next.before(...back);
+        else if (change.previous) change.previous.after(...back);
+        else change.at.append(...back);
+      }
+    }
+  }
+  const undoStep = (redo) => {
+    const done = stepToUndo(redo);
+    if (!done) return false;
+    (redo ? redos : undos).pop();
+    (redo ? undos : redos).push(done);
+    for (const part of redo ? done.parts : [...done.parts].reverse()) {
+      if (part === NATIVE) document.execCommand(redo ? 'redo' : 'undo');
+      else swap(part, redo);
+    }
+    // Where the browser's history now stands, for the way back.
+    done.history = edits;
+    const ends = redo ? done.afterEnds : done.beforeEnds;
+    if (ends && ends[0].isConnected && ends[2].isConnected) select(ends);
+    readable(done.into);
+    if (picked) pick(picked);
+    return true;
+  };
+  // Every edit of the browser's own on the page (the fields, and the alt text and link
+  // boxes, which share its history) moves its history on; a new one leaves Redo nothing.
+  document.addEventListener('input', (event) => {
+    if (event.inputType === 'historyUndo') edits -= 1;
+    else if (event.inputType === 'historyRedo') edits += 1;
+    else {
+      edits += 1;
+      if (event.target === editor || event.target === sig || event.target === quote
+        || editor.contains(event.target) || sig.contains(event.target) || quote.contains(event.target)) redos.length = 0;
+    }
+  }, true);
+  const lineOf = (nodes) => {
+    const line = document.createElement('div');
+    line.append(...nodes);
+    return line;
+  };
+  function clearFormat() {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || selection.isCollapsed) return;
+    const into = target();
+    const picked = selection.getRangeAt(0);
+    if (!into.contains(picked.commonAncestorContainer)) return;
+    // The selection's ends, found again in a copy of the field.
+    const path = (node) => {
+      const steps = [];
+      for (; node !== into; node = node.parentNode) steps.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
+      return steps;
+    };
+    const copy = into.cloneNode(true);
+    const find = (node) => path(node).reduce((at, i) => at.childNodes[i], copy);
+    const range = document.createRange();
+    range.setStart(find(picked.startContainer), picked.startOffset);
+    range.setEnd(find(picked.endContainer), picked.endOffset);
+    // The lines the selection begins and ends partway into, when it spans several.
+    const lineAt = (node) => {
+      const common = range.commonAncestorContainer;
+      for (let el = node.nodeType === 1 ? node : node.parentNode; el && el !== common && common.contains(el); el = el.parentNode) {
+        if (BLOCK.has(el.tagName)) return el;
+      }
+      return null;
+    };
+    const [startLine, endLine] = [lineAt(range.startContainer), lineAt(range.endContainer)];
+    // The selected part comes out, its broken lines and formatting left behind, and goes
+    // back as plain text between two marks.
+    const lines = plainLines(range.extractContents());
+    const [start, end] = [document.createComment(''), document.createComment('')];
+    const plain = document.createDocumentFragment();
+    plain.append(start);
+    lines.forEach((line, i) => {
+      if (i) plain.append(document.createElement('br'));
+      plain.append(...line);
+    });
+    plain.append(end);
+    range.insertNode(plain);
+    // The plain text's first and last lines join the lines the selection began and ended in.
+    if (startLine) {
+      const moved = [start];
+      for (let node = start.nextSibling; node && node !== end && node.nodeName !== 'BR'; node = node.nextSibling) moved.push(node);
+      const br = moved[moved.length - 1].nextSibling;
+      startLine.append(...moved);
+      if (br?.nodeName === 'BR') br.remove();
+    }
+    if (endLine) {
+      const moved = [end];
+      for (let node = end.previousSibling; node && node !== start && node.nodeName !== 'BR'; node = node.previousSibling) moved.unshift(node);
+      const br = moved[0].previousSibling;
+      if (moved.length > 1) {
+        endLine.prepend(...moved);
+        if (br?.nodeName === 'BR') br.remove();
+      }
+    }
+    // Formatting the plain text still sits in (a bold word half selected) is split around it.
+    for (let el = start.parentNode; el !== copy && INLINE.has(el.tagName); el = start.parentNode) {
+      for (const [side, put] of [['head', 'before'], ['tail', 'after']]) {
+        const part = document.createRange();
+        if (side === 'head') { part.setStart(el, 0); part.setEndBefore(start); } else { part.setStartAfter(end); part.setEnd(el, el.childNodes.length); }
+        const kept = el.cloneNode(false);
+        kept.append(part.extractContents());
+        if (kept.textContent || kept.querySelector('img')) el[put](kept);
+      }
+      el.replaceWith(...el.childNodes);
+    }
+    // The lines it touches lose their own formatting too, as Google Docs' does: a heading or
+    // list item becomes a plain line, alignment and colours come off. A quote stays a quote.
+    for (const mark of [start, end]) {
+      for (let el = mark.parentNode, up; el && el !== copy; el = up) {
+        up = el.parentNode;
+        if (/^(H[1-6]|PRE)$/.test(el.tagName)) {
+          el.replaceWith(lineOf(el.childNodes));
+        } else if (el.tagName === 'LI' && /^[OU]L$/.test(up.tagName)) {
+          // The item leaves its list, which goes on after it.
+          const [list, rest] = [up, up.cloneNode(false)];
+          up = list.parentNode;
+          while (el.nextSibling) rest.appendChild(el.nextSibling);
+          list.after(lineOf(el.childNodes), rest);
+          el.remove();
+          for (const part of [list, rest]) if (!part.children.length) part.remove();
+        } else if (el.tagName === 'BLOCKQUOTE' && indent(el)) {
+          el.replaceWith(...el.childNodes);
+        } else if (el.tagName !== 'BLOCKQUOTE' && !LAYOUT.has(el.tagName)) {
+          el.removeAttribute('style');
+        }
+      }
+    }
+    // Lines the selection emptied (a heading or list item it began or ended in) go.
+    for (const el of Array.from(copy.querySelectorAll('*')).reverse()) {
+      if (LAYOUT.has(el.tagName) || ['BR', 'IMG'].includes(el.tagName) || el.contains(start) || el.contains(end)) continue;
+      if (!el.textContent && !el.querySelector('br, img')) el.remove();
+    }
+    beginStep(into);
+    into.replaceChildren(...copy.childNodes);
+    const again = document.createRange();
+    again.setStartAfter(start);
+    again.setEndBefore(end);
+    start.remove();
+    end.remove();
+    select(endsOf(again));
+    endStep();
+    readable(into);
+  }
+
+  // Gmail's link pop-up: with the cursor in a link, where it goes (cut in the middle when
+  // long), and Change or Remove.
+  const pop = document.getElementById('linkpop');
+  const popUrl = document.getElementById('linkurl');
+  let popLink = null;
+  const middle = (text, most = 52) => (text.length <= most ? text
+    : text.slice(0, Math.ceil(most * 0.6)) + '…' + text.slice(text.length - Math.floor(most * 0.4)));
+  function showPop() {
+    const selection = window.getSelection();
+    const at = selection.rangeCount && selection.anchorNode;
+    const link = at && !bar.classList.contains('open')
+      ? (at.nodeType === 1 ? at : at.parentElement).closest('a[href]') : null;
+    popLink = link && [editor, quote, sig].some((f) => f.contains(link) && f.isContentEditable) ? link : null;
+    // A cursor at a link's very start is not in it, as for text, where WebKit puts that
+    // cursor outside the link: before a linked picture too.
+    if (popLink && selection.isCollapsed) {
+      const before = document.createRange();
+      before.selectNodeContents(popLink);
+      before.setEnd(selection.anchorNode, selection.anchorOffset);
+      if (!before.toString() && !before.cloneContents().querySelector('img')) popLink = null;
+    }
+    if (!popLink) { pop.classList.remove('open'); return; }
+    const href = popLink.getAttribute('href');
+    popUrl.textContent = middle(href.replace(/^mailto:/i, ''));
+    popUrl.title = href;
+    pop.classList.add('open');
+    // A linked picture's sits under the picture's own bar.
+    const rect = (picked && popLink.contains(picked) && imgbar.classList.contains('open') ? imgbar : popLink).getBoundingClientRect();
+    const below = rect.bottom + 6 + pop.offsetHeight > window.innerHeight;
+    pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+    pop.style.top = (below ? rect.top - 6 - pop.offsetHeight : rect.bottom + 6) + 'px';
+  }
+  pop.addEventListener('mousedown', (event) => event.preventDefault());
+  popUrl.addEventListener('click', (event) => {
+    event.preventDefault();
+    const href = popLink && safeHref(popLink.getAttribute('href'));
+    if (href) post({ t: 'open', url: href });
+  });
+  document.getElementById('linkchange').addEventListener('click', () => openLink());
+  document.getElementById('linkremove').addEventListener('click', () => {
+    if (!popLink) return;
+    const whole = document.createRange();
+    whole.selectNodeContents(popLink);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(whole);
+    document.execCommand('unlink');
+    selection.collapseToEnd();
+    edited();
+  });
+  window.addEventListener('scroll', () => { if (popLink) showPop(); });
+
+  // A picture in the message, picked by a click on it or just put in: a frame with a handle
+  // at each corner to size it by dragging, and under it Gmail's sizes, alt text and Remove
+  // (a link goes on it as on text, with the toolbar's button or ⌘K). Its size is sent as its
+  // width and height, as mail clients read them.
+  const frame = document.getElementById('imgframe');
+  const imgbar = document.getElementById('imgbar');
+  const altbar = document.getElementById('altbar');
+  const alt = document.getElementById('alt');
+  let picked = null;
+  // The picture a link is being put on, picked again once it is.
+  let linking = null;
+  // The file each picture came from (its alt text to begin with), by id.
+  const names = new Map();
+  const FILE_NAME = /\.(png|jpe?g|gif|webp|tiff?|heic)$/i;
+  // Its alt text is the writer's own: not the file's name it came in with.
+  function altEdited(img) {
+    const text = img.getAttribute('alt') || '';
+    const name = names.get(img.getAttribute('data-maille-img'));
+    return name !== undefined ? text !== name : text !== '' && !FILE_NAME.test(text);
+  }
+  // The widest a picture goes in at: the width most mail is laid out to, so it reads
+  // whole on a phone and on a computer alike.
+  const BEST_FIT = 600;
+  // Its width at each size: Original is its own, Best fit no wider than that or the
+  // message, Small a third of Best fit, Full width the message's width wherever it is
+  // read (sent as a share of it, not in points).
+  const FULL = '100%';
+  function widths(img) {
+    const own = img.naturalWidth || img.width;
+    const fit = Math.min(own, BEST_FIT, editor.clientWidth);
+    return { original: own, fit, small: Math.min(own, Math.max(64, Math.round(fit / 3))), full: FULL };
+  }
+  function sizeTo(img, width) {
+    if (width === FULL) {
+      img.setAttribute('width', FULL);
+      img.removeAttribute('height');
+      return;
+    }
+    const w = Math.max(16, Math.round(width));
+    img.setAttribute('width', w);
+    if (img.naturalWidth) img.setAttribute('height', Math.round(w * img.naturalHeight / img.naturalWidth));
+    else img.removeAttribute('height');
+  }
+  function pick(img) {
+    picked = img && editor.contains(img) ? img : null;
+    // No caret beside it while it is picked: a line its height would stand by it.
+    editor.classList.toggle('picking', !!picked);
+    showCaret();
+    if (!picked) {
+      frame.classList.remove('open');
+      imgbar.classList.remove('open');
+      altbar.classList.remove('open');
+      return;
+    }
+    // Not drawn yet (just put in): framed once it is, at its size.
+    if (!picked.complete) { picked.addEventListener('load', () => { if (picked === img) place(); }, { once: true }); return; }
+    place();
+  }
+  function place() {
+    if (!picked || !picked.isConnected) return pick(null);
+    const rect = picked.getBoundingClientRect();
+    // Scrolled out of sight: its frame and bar go too, rather than sit at the view's edge.
+    const seen = rect.bottom > 0 && rect.top < window.innerHeight;
+    frame.classList.toggle('open', seen);
+    imgbar.classList.toggle('open', seen);
+    if (!seen) return;
+    Object.assign(frame.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px' });
+    frame.classList.add('open');
+    const sizes = widths(picked);
+    const now = Math.round(rect.width);
+    const full = picked.getAttribute('width') === FULL;
+    for (const button of imgbar.querySelectorAll('[data-size]')) {
+      const size = sizes[button.dataset.size];
+      button.classList.toggle('on', size === FULL ? full : !full && Math.abs(size - now) <= 1);
+    }
+    const placeGroup = document.getElementById('imgplace');
+    placeGroup.style.display = sigPictures ? '' : 'none';
+    const placeButton = placeGroup.querySelector('button');
+    placeButton.textContent = besideOf(picked) ? placeButton.dataset.inline : placeButton.dataset.beside;
+    const altButton = document.getElementById('imgalt');
+    altButton.textContent = altEdited(picked) ? altButton.dataset.edit : altButton.dataset.add;
+    imgbar.classList.add('open');
+    const below = rect.bottom + 6 + imgbar.offsetHeight <= window.innerHeight;
+    const top = below ? rect.bottom + 6 : rect.top - 6 - imgbar.offsetHeight;
+    imgbar.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - imgbar.offsetWidth - 8)) + 'px';
+    // Always whole in the view: over the picture when neither under nor over it fits.
+    imgbar.style.top = Math.max(8, Math.min(top, window.innerHeight - imgbar.offsetHeight - 8)) + 'px';
+    if (popLink) showPop();
+  }
+  // The picture as the selection: what a link, Remove or typing act on.
+  function selectPicked() {
+    const range = document.createRange();
+    range.selectNode(picked);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  // A picture with its link when the link holds nothing else: what moves or goes with it.
+  const wholeOf = (img) => {
+    const link = img.parentElement.closest('a');
+    return link && editor.contains(link) && link.textContent.trim() === '' && link.querySelectorAll('img').length === 1 ? link : img;
+  };
+  // The table `img` stands beside the text in, if it does (in the picture's cell).
+  const besideOf = (img) => {
+    const cell = img.closest('td');
+    const table = cell && cell.closest('table');
+    const cells = table && editor.contains(table) && besideCells(table);
+    return cells && cells[0] === cell ? table : null;
+  };
+  // Beside: the picture and everything after it become the table, the picture in its
+  // first cell and the rest in the second. Inline: the picture on a line of its own again,
+  // the text after it. Each through the editing commands, so Undo takes it back.
+  function placePicture(img) {
+    const id = img.getAttribute('data-maille-img');
+    const table = besideOf(img);
+    const range = document.createRange();
+    let html;
+    if (table) {
+      const [pictureCell, textCell] = besideCells(table);
+      html = `<div>${pictureCell.innerHTML}</div>${textCell.innerHTML}`;
+      range.selectNode(table);
+    } else {
+      const whole = wholeOf(img);
+      const rest = document.createRange();
+      rest.setStartAfter(whole);
+      rest.setEnd(editor, editor.childNodes.length);
+      const text = document.createElement('div');
+      text.appendChild(rest.cloneContents());
+      const laid = besideTable();
+      const [pictureCell, textCell] = besideCells(laid);
+      pictureCell.appendChild(whole.cloneNode(true));
+      textCell.innerHTML = text.textContent.trim() || text.querySelector('img') ? text.innerHTML : '<div><br></div>';
+      html = laid.outerHTML;
+      range.setStartBefore(whole);
+      range.setEnd(editor, editor.childNodes.length);
+    }
+    editor.focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand('insertHTML', false, html);
+    const moved = id && Array.from(editor.querySelectorAll('img[data-maille-img]')).find((el) => el.getAttribute('data-maille-img') === id);
+    if (moved) pick(moved);
+  }
+  // A table whose picture's cell lost its picture (taken out, or moved away) is no longer
+  // a picture beside the text: its text goes back in line.
+  function tidyBeside() {
+    // Only Settings' signature editor lays a picture beside the text: a draft's own tables
+    // in the composer stay as they are.
+    if (!sigPictures) return;
+    for (const table of Array.from(editor.querySelectorAll('table'))) {
+      const cells = besideCells(table);
+      if (cells && cells[0].querySelector('img')) continue;
+      const kept = document.createDocumentFragment();
+      for (const cell of Array.from(table.querySelectorAll('td'))) kept.append(...cell.childNodes);
+      table.replaceWith(kept);
+    }
+  }
+  // Pressed, a picture is picked; dragged, it moves, with a caret where it will go. The
+  // page moves it itself: a web view's own drag hands it to the app as a file.
+  const dropCaret = document.getElementById('dropcaret');
+  let press = null;
+  editor.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || event.target.tagName !== 'IMG') return;
+    event.preventDefault();
+    // Writing help is reading the message: nothing in it moves.
+    if (fix?.at === 'wait') return;
+    field = editor;
+    editor.focus();
+    picked = event.target;
+    selectPicked();
+    pick(event.target);
+    press = { img: event.target, x: event.clientX, y: event.clientY, moving: false, to: null };
+  });
+  // Where a cursor at `range` stands, one line of text tall: WebKit draws it as tall as its
+  // line, which a picture in it makes as tall as the picture. The cursor spans the text
+  // beside it instead, wherever the line puts that text (at its foot by a picture on the
+  // baseline, in its middle by a signature's centred one); `tall`: a picture makes
+  // WebKit's taller.
+  const measure = document.createElement('canvas').getContext('2d');
+  // The box of the letter just before the cursor, or just after it: the text's own height
+  // and place on the line.
+  function letterBox(at, offset) {
+    if (at.nodeType !== 3 || !at.length) return null;
+    const letter = document.createRange();
+    const before = offset > 0;
+    letter.setStart(at, before ? offset - 1 : offset);
+    letter.setEnd(at, before ? offset : offset + 1);
+    const box = letter.getBoundingClientRect();
+    return box.height ? { left: before ? box.right : box.left, bottom: box.bottom, height: box.height } : null;
+  }
+  function caretBox(range) {
+    const at = range.startContainer;
+    const style = getComputedStyle(at.nodeType === 1 ? at : at.parentElement);
+    const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.6 || 24;
+    let rect = letterBox(at, range.startOffset) || (at.nodeType === 3 ? range.getClientRects()[0] : null);
+    if (!rect || !rect.height) {
+      const next = at.nodeType === 1 ? at.childNodes[range.startOffset] : null;
+      const prev = at.nodeType === 1 ? at.childNodes[range.startOffset - 1] : null;
+      // A new, empty line after a line break (Shift-Return) holds no picture: WebKit's own
+      // cursor stands there right.
+      if (prev && prev.nodeName === 'BR' && (!next || next.nodeName === 'BR')) {
+        return { left: 0, top: 0, height: 0, tall: false };
+      }
+      const el = (next && next.nodeType === 1 && next.nodeName !== 'BR' ? next : null)
+        || (prev && prev.nodeType === 1 ? prev : null) || (at.nodeType === 1 ? at : at.parentElement);
+      const box = el.getBoundingClientRect();
+      const left = el === prev ? box.right : box.left;
+      if (el.tagName === 'IMG') {
+        // The cursor spans the text's box about the line's baseline, as it does between
+        // letters: a picture stands on the baseline, or a centred one has its middle half
+        // the letters' x-height above it.
+        measure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const metrics = measure.measureText('Hg');
+        const size = parseFloat(style.fontSize) || 15;
+        const up = metrics.fontBoundingBoxAscent || size;
+        const down = metrics.fontBoundingBoxDescent || size * 0.25;
+        const xHeight = measure.measureText('x').actualBoundingBoxAscent || size * 0.5;
+        const baseline = getComputedStyle(el).verticalAlign === 'middle'
+          ? box.top + box.height / 2 + xHeight / 2
+          : box.bottom;
+        rect = { left, bottom: baseline + down, height: up + down };
+      } else {
+        rect = { left, bottom: box.bottom, height: box.height };
+      }
+    }
+    const height = Math.min(rect.height, line);
+    const top = rect.bottom - height;
+    // A picture taller than a line beside it: on the same line, so in the same cell of a
+    // picture beside the text (the picture's own cell is not the text's line).
+    const cell = (at.nodeType === 1 ? at : at.parentElement).closest('td');
+    const tall = Array.from(editor.querySelectorAll('img')).some((img) => {
+      if (img.closest('td') !== cell) return false;
+      const box = img.getBoundingClientRect();
+      return box.height > line + 2 && box.top < top + height && box.bottom > top;
+    });
+    return { left: rect.left, top, height, tall };
+  }
+  // On a line a picture makes tall, the page draws the cursor itself, at that height.
+  const textCaret = document.getElementById('textcaret');
+  function showCaret() {
+    const selection = window.getSelection();
+    const range = selection.rangeCount && selection.isCollapsed && !picked && !(press && press.moving)
+      && document.hasFocus() && document.activeElement === editor ? selection.getRangeAt(0) : null;
+    const box = range && editor.contains(range.startContainer) ? caretBox(range) : null;
+    const tall = !!box && box.tall;
+    editor.classList.toggle('shortcaret', tall);
+    textCaret.classList.toggle('open', tall);
+    if (!tall) return;
+    Object.assign(textCaret.style, { left: box.left + 'px', top: box.top + 'px', height: box.height + 'px', animation: 'none' });
+    void textCaret.offsetWidth;
+    textCaret.style.animation = '';
+  }
+  for (const [on, name] of [[window, 'scroll'], [window, 'resize'], [window, 'focus'], [window, 'blur'], [editor, 'focus'], [editor, 'blur']]) {
+    on.addEventListener(name, () => requestAnimationFrame(showCaret));
+  }
+  // Where a picture let go of at (`x`, `y`) goes: a place in the message, not in itself.
+  function dropPlace(x, y) {
+    const at = document.caretRangeFromPoint(x, y);
+    return at && editor.contains(at.startContainer) && !wholeOf(press.img).contains(at.startContainer) ? at : null;
+  }
+  document.addEventListener('mousemove', (event) => {
+    if (!press || (!press.moving && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4)) return;
+    if (!press.moving) { press.moving = true; pick(null); point('grab'); }
+    press.to = dropPlace(event.clientX, event.clientY);
+    if (!press.to) { dropCaret.classList.remove('open'); return; }
+    const box = caretBox(press.to);
+    Object.assign(dropCaret.style, { left: box.left + 'px', top: box.top + 'px', height: box.height + 'px' });
+    dropCaret.classList.add('open');
+  });
+  document.addEventListener('mouseup', () => {
+    if (!press) return;
+    const { img, moving, to } = press;
+    press = null;
+    dropCaret.classList.remove('open');
+    if (moving) point('');
+    if (!moving || !img.isConnected || fix?.at === 'wait') return;
+    let moved = img;
+    if (to) {
+      // Put in at its new place, then taken from the old: two steps Undo takes back.
+      const whole = wholeOf(img);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(to);
+      document.execCommand('insertHTML', false, whole.outerHTML);
+      const range = document.createRange();
+      range.selectNode(whole);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand('delete');
+      const id = img.getAttribute('data-maille-img');
+      moved = Array.from(editor.querySelectorAll('img')).find((el) => (id ? el.getAttribute('data-maille-img') === id : el.src === img.src)) || null;
+      changed();
+      state();
+    }
+    if (moved) { picked = moved; selectPicked(); pick(moved); }
+  });
+  // The arrows leave a picked picture, the cursor just before or after it; Up and Down and
+  // the like let it go where they take the cursor.
+  editor.addEventListener('keydown', (event) => {
+    if (!picked) return;
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+    if (plain && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const whole = wholeOf(picked);
+      const range = document.createRange();
+      if (event.key === 'ArrowLeft') range.setStartBefore(whole); else range.setStartAfter(whole);
+      range.collapse(true);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      pick(null);
+    } else if (/^(Arrow|Home|End|Page)/.test(event.key)) {
+      pick(null);
+    }
+  });
+  // Anything else clicked, typed or deleted lets it go.
+  document.addEventListener('mousedown', (event) => {
+    if (picked && event.target !== picked && !event.target.closest('#imgframe, #imgbar, #altbar, #linkbar, #linkpop')) pick(null);
+  });
+  editor.addEventListener('input', () => { if (picked) pick(null); tidyBeside(); blank(); });
+  window.addEventListener('scroll', () => { if (picked) place(); });
+  window.addEventListener('resize', () => { if (picked) place(); });
+  imgbar.addEventListener('mousedown', (event) => event.preventDefault());
+  imgbar.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button || !picked || fix?.at === 'wait') return;
+    if (button.dataset.size) {
+      beginStep(editor);
+      sizeTo(picked, widths(picked)[button.dataset.size]);
+      endStep();
+      changed();
+      place();
+    } else if (button.closest('#imgplace')) {
+      placePicture(picked);
+    } else if (button.id === 'imgalt') {
+      alt.value = picked.getAttribute('alt') || '';
+      altbar.style.left = imgbar.style.left;
+      altbar.style.top = imgbar.style.top;
+      imgbar.classList.remove('open');
+      altbar.classList.add('open');
+      alt.focus();
+      alt.select();
+    } else if (button.id === 'imgremove') {
+      // Its link goes with it when the link holds nothing else. Through the editing
+      // commands, so Undo brings it back.
+      const whole = wholeOf(picked);
+      editor.focus();
+      const range = document.createRange();
+      range.selectNode(whole);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand('delete');
+      pick(null);
+      changed();
+      state();
+    }
+  });
+  function closeAlt(apply) {
+    altbar.classList.remove('open');
+    if (!picked) return;
+    if (apply) {
+      const text = alt.value.trim();
+      beginStep(editor);
+      if (text) picked.setAttribute('alt', text);
+      else picked.removeAttribute('alt');
+      endStep();
+      changed();
+    }
+    editor.focus();
+    selectPicked();
+    place();
+  }
+  alt.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); closeAlt(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); closeAlt(false); }
+  });
+  alt.addEventListener('blur', () => { if (altbar.classList.contains('open')) closeAlt(true); });
+  // Dragging a corner: the picture keeps its shape, from 16 points to the message's width
+  // (or its own, when wider), and is sent at the size it is let go at.
+  frame.addEventListener('pointerdown', (event) => {
+    if (event.target.tagName !== 'I' || !picked) return;
+    event.preventDefault();
+    const handle = event.target;
+    handle.setPointerCapture(event.pointerId);
+    const left = handle.classList.contains('nw') || handle.classList.contains('sw');
+    const up = handle.classList.contains('nw') || handle.classList.contains('ne');
+    const rect = picked.getBoundingClientRect();
+    const ratio = rect.width / Math.max(rect.height, 1);
+    const most = Math.max(editor.clientWidth, picked.naturalWidth || 0);
+    const [x0, y0] = [event.clientX, event.clientY];
+    beginStep(editor);
+    const move = (e) => {
+      const dx = (e.clientX - x0) * (left ? -1 : 1);
+      const dy = (e.clientY - y0) * (up ? -1 : 1) * ratio;
+      sizeTo(picked, Math.min(most, rect.width + (Math.abs(dx) > Math.abs(dy) ? dx : dy)));
+      place();
+    };
+    const done = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', done);
+      handle.removeEventListener('pointercancel', done);
+      endStep();
+      changed();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', done);
+    handle.addEventListener('pointercancel', done);
+  });
+
+  // The toolbar's menus. Their choices style the selection with inline CSS (spans), as
+  // mail clients read it, through the editing commands. What is tidied after them (a
+  // colour reset, the sizes of whole lines, colours kept readable) changes the page
+  // directly, so Undo does not take that part back.
+  const MENUS = { font: 'fontmenu', size: 'sizemenu', color: 'colormenu', align: 'alignmenu' };
+  const COLORS = ['000000', '444444', '666666', '999999', 'cccccc', 'eeeeee', 'f3f3f3', 'ffffff',
+    'ff0000', 'ff9900', 'ffff00', '00ff00', '00ffff', '0000ff', '9900ff', 'ff00ff',
+    'f4cccc', 'fce5cd', 'fff2cc', 'd9ead3', 'd0e0e3', 'cfe2f3', 'd9d2e9', 'ead1dc',
+    'ea9999', 'f9cb9c', 'ffe599', 'b6d7a8', 'a2c4c9', '9fc5e8', 'b4a7d6', 'd5a6bd',
+    'e06666', 'f6b26b', 'ffd966', '93c47d', '76a5af', '6fa8dc', '8e7cc3', 'c27ba0',
+    'cc0000', 'e69138', 'f1c232', '6aa84f', '45818e', '3d85c6', '674ea7', 'a64d79',
+    '990000', 'b45f06', 'bf9000', '38761d', '134f5c', '0b5394', '351c75', '741b47',
+    '660000', '783f04', '7f6000', '274e13', '0c343d', '073763', '20124d', '4c1130'];
+  // For a screen reader, each swatch is named by its column's colour (the first row, the
+  // greys): the place in its group says which shade.
+  const COLOR_NAMES = document.getElementById('colormenu').dataset.names.split('|');
+  const ACROSS = 8;
+  for (const grid of document.querySelectorAll('#colormenu .grid')) {
+    const title = grid.previousElementSibling;
+    grid.setAttribute('role', 'group');
+    if (title) grid.setAttribute('aria-label', title.firstChild ? title.firstChild.textContent : '');
+    COLORS.forEach((hex, i) => {
+      const swatch = document.createElement('button');
+      swatch.style.background = '#' + hex;
+      swatch.dataset.color = '#' + hex;
+      swatch.setAttribute('aria-label', COLOR_NAMES[i < ACROSS ? 0 : 1 + (i % ACROSS)] || '#' + hex);
+      grid.appendChild(swatch);
+    });
+  }
+  // The menus' items, for a screen reader and the keys: a choice that is on or off, or (a
+  // colour's reset) a command; out of the Tab order, the arrows move between them.
+  for (const id of Object.values(MENUS)) {
+    for (const button of document.getElementById(id).querySelectorAll('button')) {
+      button.tabIndex = -1;
+      if (button.dataset.reset) {
+        button.setAttribute('role', 'menuitem');
+        button.setAttribute('aria-label', button.title);
+      } else {
+        button.setAttribute('role', 'menuitemradio');
+        if (button.title && !button.getAttribute('aria-label')) button.setAttribute('aria-label', button.title);
+      }
+    }
+  }
+  let menuOpen = null;
+  // A menu closed by the click on its own button (the page lost the focus first) stays
+  // closed, as a second click on a button closes its menu.
+  let menuClosed = { name: null, at: 0 };
+  function closeMenus() {
+    for (const id of Object.values(MENUS)) document.getElementById(id).classList.remove('open');
+    menuOpen = null;
+  }
+  // A menu opened from the keyboard gives the keys back to where the message was written.
+  function leaveMenu() {
+    closeMenus();
+    restore();
+  }
+  const rgbHex = (css) => {
+    const [r, g, b] = parseRgb(css || '');
+    return r === undefined ? '' : '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+  };
+  const family = (name) => (name || '').replace(/["']/g, '').split(',')[0].trim().toLowerCase();
+  function toggleMenu(name, x, keys) {
+    const id = MENUS[name];
+    if (!id) return;
+    const reopen = menuClosed.name === name && Date.now() - menuClosed.at < 400;
+    if (menuOpen === name || reopen) { closeMenus(); return; }
+    closeMenus();
+    restore();
+    const menu = document.getElementById(id);
+    // What is in effect at the cursor is ticked.
+    const font = family(document.queryCommandValue('fontName'));
+    const fonts = Array.from(menu.querySelectorAll('[data-font]'));
+    fonts.forEach((b) => b.classList.toggle('on', family(b.dataset.font) === font));
+    // The message's own font, none chosen: Sans Serif, as it is sent.
+    if (fonts.length && !fonts.some((b) => b.classList.contains('on'))) fonts[0].classList.add('on');
+    // The size at the cursor, against each choice's as drawn here (Normal: the message's
+    // own, whatever the engine calls it).
+    const base = getComputedStyle(target()).fontSize;
+    const at = window.getSelection().anchorNode;
+    const px = parseFloat(getComputedStyle(at && at.nodeType === 1 ? at : (at?.parentElement || target())).fontSize);
+    for (const b of menu.querySelectorAll('[data-size]')) {
+      if (b.dataset.size === '3') b.style.fontSize = base;
+      b.classList.toggle('on', Math.abs(parseFloat(getComputedStyle(b).fontSize) - px) < 0.5);
+    }
+    menu.querySelectorAll('[data-align]').forEach((b) => b.classList.toggle('on', document.queryCommandState(b.dataset.align)));
+    for (const grid of menu.querySelectorAll('.grid')) {
+      const now = rgbHex(document.queryCommandValue(grid.dataset.command === 'foreColor' ? 'foreColor' : 'backColor'));
+      grid.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.color === now));
+    }
+    for (const b of menu.querySelectorAll('[role="menuitemradio"]')) {
+      b.setAttribute('aria-checked', b.classList.contains('on') ? 'true' : 'false');
+    }
+    menu.classList.add('open');
+    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + 'px';
+    menuOpen = name;
+    // Opened by a key on the toolbar's button: the keys go to the choice in effect.
+    if (keys) (menu.querySelector('button.on') || menu.querySelector('button')).focus();
+  }
+  // In a menu with the keys: ↑ and ↓ (← and → too) go through its items, and in a grid of
+  // colours ↑ and ↓ go a row; Home and End to the ends; Return or Space picks (the button's
+  // own click); Esc or Tab closes it, back in the message.
+  for (const id of Object.values(MENUS)) {
+    const menu = document.getElementById(id);
+    menu.addEventListener('keydown', (event) => {
+      const items = Array.from(menu.querySelectorAll('button'));
+      const at = items.indexOf(document.activeElement);
+      if (at < 0) return;
+      const inGrid = items[at].closest('.grid');
+      let to = null;
+      switch (event.key) {
+        case 'ArrowDown':
+          to = inGrid ? at + ACROSS : at + 1;
+          break;
+        case 'ArrowUp':
+          to = inGrid ? at - ACROSS : at - 1;
+          break;
+        case 'ArrowRight':
+          to = at + 1;
+          break;
+        case 'ArrowLeft':
+          to = at - 1;
+          break;
+        case 'Home':
+          to = 0;
+          break;
+        case 'End':
+          to = items.length - 1;
+          break;
+        case 'Escape':
+        case 'Tab':
+          event.preventDefault();
+          event.stopPropagation();
+          leaveMenu();
+          return;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      items[Math.max(0, Math.min(items.length - 1, to))].focus();
+    });
+  }
+  // Lines written straight in the message (its first, before any Return) get a block of
+  // their own, as the rest have, so `lineSizes` can size them. The selection is kept: its
+  // nodes are only moved.
+  const BLOCKS = /^(DIV|P|UL|OL|BLOCKQUOTE|H[1-3]|PRE)$/;
+  function lines(into) {
+    const selection = window.getSelection();
+    const kept = selection.rangeCount && selection.getRangeAt(0).cloneRange();
+    const ends = kept && [kept.startContainer, kept.startOffset, kept.endContainer, kept.endOffset];
+    let run = [];
+    const wrap = () => {
+      if (run.some((n) => n.textContent.trim())) {
+        const line = document.createElement('div');
+        run[0].before(line);
+        line.append(...run);
+      }
+      run = [];
+    };
+    for (const node of Array.from(into.childNodes)) {
+      if (node.nodeType === 1 && BLOCKS.test(node.tagName)) wrap();
+      else {
+        run.push(node);
+        if (node.nodeName === 'BR') wrap();
+      }
+    }
+    wrap();
+    if (ends && ends[0].isConnected && ends[2].isConnected) {
+      const range = document.createRange();
+      range.setStart(ends[0], ends[1]);
+      range.setEnd(ends[2], ends[3]);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      saved = range.cloneRange();
+    }
+  }
+
+  // A line whose text is all in one size takes that size itself, so its height follows
+  // (a line is as tall as its own size asks, however small the text in it).
+  const SIZES = { 1: 'x-small', 4: 'large', 6: 'xx-large' };
+  function lineSizes(into, size) {
+    const selection = window.getSelection();
+    if (!selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    for (const line of into.querySelectorAll('div, p, li')) {
+      if (line.querySelector('div, p, li, ul, ol') || !range.intersectsNode(line)) continue;
+      const part = document.createRange();
+      part.selectNodeContents(line);
+      if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+      if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+      if (part.toString().trim() !== line.textContent.trim()) continue;
+      if (SIZES[size]) line.style.fontSize = SIZES[size];
+      else line.style.removeProperty('font-size');
+      if (!(line.getAttribute('style') || '').trim()) line.removeAttribute('style');
+    }
+  }
+
+  // Runs an editing command with its styles written as inline CSS.
+  function styled(command, value) {
+    restore();
+    document.execCommand('styleWithCSS', false, true);
+    runCommand(command, false, value);
+    document.execCommand('styleWithCSS', false, false);
+  }
+  for (const id of Object.values(MENUS)) {
+    const menu = document.getElementById(id);
+    menu.addEventListener('mousedown', (event) => event.preventDefault());
+    menu.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const into = target();
+      beginStep(into);
+      if (button.dataset.reset) {
+        // The message's own colour: a mark colour put on, then taken off with what it
+        // replaced.
+        const mark = 'rgb(1, 2, 3)';
+        styled(button.dataset.reset, '#010203');
+        const property = button.dataset.reset === 'foreColor' ? 'color' : 'background-color';
+        for (const el of Array.from(into.querySelectorAll('[style]'))) {
+          if (el.style.getPropertyValue(property).replace(/\s/g, '') !== mark.replace(/\s/g, '')) continue;
+          el.style.removeProperty(property);
+          if (el.tagName === 'SPAN' && !el.getAttribute('style').trim()) el.replaceWith(...el.childNodes);
+        }
+        readable(into);
+      } else if (button.dataset.font) styled('fontName', button.dataset.font);
+      else if (button.dataset.align) styled(button.dataset.align, null);
+      else if (button.dataset.color) {
+        styled(button.closest('.grid').dataset.command, button.dataset.color);
+        readable(into);
+      } else if (button.dataset.size) {
+        const size = button.dataset.size;
+        lines(into);
+        styled('fontSize', size);
+        // Normal is no size of its own: the message's.
+        if (size === '3') {
+          for (const el of into.querySelectorAll('[style*="font-size"]')) {
+            if (!['medium', '16px'].includes(el.style.fontSize)) continue;
+            el.style.removeProperty('font-size');
+            if (el.tagName === 'SPAN' && !el.getAttribute('style')) el.replaceWith(...el.childNodes);
+          }
+        }
+        lineSizes(into, size);
+      }
+      endStep();
+      closeMenus();
+      edited();
+      state();
+    });
+  }
+  window.addEventListener('blur', () => {
+    if (menuOpen) menuClosed = { name: menuOpen, at: Date.now() };
+    closeMenus();
+  });
+  document.addEventListener('mousedown', (event) => {
+    if (menuOpen && !event.target.closest('.menu')) closeMenus();
+  }, true);
+
+  // The signature arrives cleaned by the app (`signature::for_display`). It is parsed
+  // inertly all the same, and anything that could run or load is taken out again.
+  function showSignature(html, name, edited) {
+    const body = parsed(html || '');
+    // Pictures are the app's own downloaded copies, as data: images; any other image
+    // (anything that would load from the internet) is taken out.
+    const PICTURE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/;
+    for (const node of Array.from(body.querySelectorAll('*'))) {
+      if (node.tagName === 'IMG' && node.classList.contains('maille-picture') && PICTURE.test(node.getAttribute('src') || '')) {
+        // A signature's own picture stands in the middle of its line, as it is sent
+        // (the engine writes it so); of its style, only that is kept.
+        const middle = node.style.verticalAlign === 'middle';
+        for (const attr of Array.from(node.attributes)) {
+          if (!['src', 'alt', 'class', 'width', 'height'].includes(attr.name)) node.removeAttribute(attr.name);
+        }
+        if (middle) node.style.verticalAlign = 'middle';
+        continue;
+      }
+      if (DROP.has(node.tagName.toUpperCase())) { node.remove(); continue; }
+      for (const attr of Array.from(node.attributes)) {
+        if (/^(on.*|name)$/i.test(attr.name) || (attr.name === 'href' && !safeHref(attr.value))) node.removeAttribute(attr.name);
+      }
+    }
+    sig.replaceChildren(...Array.from(body.childNodes).map((node) => document.importNode(node, true)));
+    forgetSteps(sig);
+    const empty = !sig.textContent.trim() && !sig.querySelector('img');
+    sigbox.style.display = empty ? 'none' : 'block';
+    readable(sig);
+    chip.querySelector('.name').textContent = String(name || '');
+    chip.classList.toggle('edited', !!edited);
+    handle.classList.toggle('empty', empty);
+    // A signature shown is its own handle (a click opens the menu), right under the text.
+    handle.style.display = empty ? 'flex' : 'none';
+  }
+  // Where the menu of signatures goes: under what was clicked.
+  function askSignature(event) {
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    post({ t: 'sig', s: session, x: Math.max(0, rect.left), y: Math.max(0, rect.bottom) });
+  }
+  handle.addEventListener('mousedown', (event) => event.preventDefault());
+  // The space under everything writes at the end of the text, as the text is only as tall
+  // as what is written.
+  document.addEventListener('mousedown', (event) => {
+    if (![document.documentElement, document.body, document.getElementById('wrap')].includes(event.target)) return;
+    const field = editor.style.display === 'none' ? source : editor;
+    event.preventDefault();
+    field.focus();
+    const selection = window.getSelection();
+    selection.selectAllChildren(field);
+    selection.collapseToEnd();
+  });
+  handle.addEventListener('click', askSignature);
+  // The signature as the app keeps it: a picture not downloaded yet (a placeholder here)
+  // becomes its image again. Built in a document of its own, which loads nothing.
+  function signatureHtml() {
+    const body = parsed(sig.innerHTML);
+    body.querySelectorAll(`[${DIM}]`).forEach((el) => el.removeAttribute(DIM));
+    for (const placeholder of Array.from(body.querySelectorAll('span.maille-image[data-src]'))) {
+      const img = body.ownerDocument.createElement('img');
+      img.setAttribute('src', placeholder.dataset.src);
+      img.setAttribute('alt', placeholder.textContent);
+      if (placeholder.dataset.w) img.setAttribute('width', placeholder.dataset.w);
+      if (placeholder.dataset.h) img.setAttribute('height', placeholder.dataset.h);
+      placeholder.replaceWith(img);
+    }
+    return body.innerHTML;
+  }
+  sig.addEventListener('input', () => {
+    chip.classList.add('edited');
+    post({ t: 'sigedit', s: session, html: signatureHtml() });
+  });
+  // Pasted as plain text: a signature takes only what it can send.
+  sig.addEventListener('paste', (event) => {
+    event.preventDefault();
+    insertText(event.clipboardData.getData('text/plain'));
+  });
+  chip.addEventListener('mousedown', (event) => event.preventDefault());
+  chip.addEventListener('click', askSignature);
+
+  const sourceChanged = () => post({ t: 'source', s: session, text: source.innerText });
+  source.addEventListener('input', sourceChanged);
+  source.addEventListener('focus', () => post({ t: 'focus', s: session }));
+  // Pasted as text: the source is what was copied, never what it looks like.
+  const pasteText = (event) => {
+    event.preventDefault();
+    insertText(event.clipboardData.getData('text/plain'));
+  };
+  source.addEventListener('paste', pasteText);
+  source.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      document.execCommand('insertText', false, '  ');
+    } else if (!event.ctrlKey && (BACK.includes(event.key) || ON.includes(event.key))
+        && (event.shiftKey || window.getSelection().isCollapsed)
+        && atEdge(ON.includes(event.key), source)) {
+      event.preventDefault();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      post({ t: 'key', k: 'esc' });
+    }
+  });
+
+  // --- A proofread of the message, in place (writing help's Fix grammar) ---
+  // The app asks for one (`proofread`): the page gives it the text (the selection, or the
+  // whole message), and holds the message still under a passing light until the app is back
+  // with what to change (`ai::changes`). Only the letters that change are touched, inside
+  // the text nodes they are in, so bold, links and pictures stay. Each change can be put
+  // back on its own; Accept and Reject end it, and Undo takes it all back like any step.
+  // What changes more than letters (a list made, a line added) has marks that hold lines,
+  // as they were and as they are now: see `readLines`.
+  const marks = document.getElementById('marks');
+  const fixbar = document.getElementById('fixbar');
+  const fixsay = document.getElementById('fixsay');
+  const fixdo = document.getElementById('fixdo');
+  const fixpop = document.getElementById('fixpop');
+  const fixwas = document.getElementById('fixwas');
+  const fixto = document.getElementById('fixto');
+  const fixbusy = document.getElementById('fixbusy');
+  const fixswap = document.getElementById('fixswap');
+  // `at`: 'ask' (for the user's words, in the bar itself), 'wait', 'review', 'original', 'accepted', 'refused' or 'say' (nothing found, or
+  // what went wrong).
+  let fix = null;
+  let fixTimer = null;
+  const BREAKS = /^(P|DIV|LI|UL|OL|BLOCKQUOTE|H[1-6]|PRE|TABLE|TR|TD|TH|CAPTION|HR)$/;
+  // The text of `range` as it is sent to the model, and where each part of it is: a line
+  // for each line, whatever the HTML's own line ends.
+  function readText(range) {
+    let text = '';
+    const parts = [];
+    const line = () => { if (text && !text.endsWith('\n')) text += '\n'; };
+    const walk = (node) => {
+      if (!range.intersectsNode(node)) return;
+      if (node.nodeType === 3) {
+        const from = node === range.startContainer ? range.startOffset : 0;
+        const to = node === range.endContainer ? range.endOffset : node.length;
+        const kept = getComputedStyle(node.parentElement).whiteSpace.startsWith('pre');
+        const data = node.data.slice(from, to);
+        // Between blocks, the source's own spaces and line ends are no text.
+        if (!data || (!kept && !data.trim() && /[\n\t]/.test(data))) return;
+        parts.push({ node, from, at: text.length, length: data.length });
+        text += kept ? data : data.replace(/[\n\r\t]/g, ' ');
+      } else if (node.nodeName === 'BR') {
+        text += '\n';
+      } else if (node.nodeType === 1) {
+        const block = BREAKS.test(node.nodeName);
+        if (block) line();
+        node.childNodes.forEach(walk);
+        if (block) line();
+      }
+    };
+    editor.childNodes.forEach(walk);
+    return { text, parts };
+  }
+  // The parts of text nodes that `length` units from `at` are in; for none, the end of the
+  // letter before (so a comma added takes its word's look), or the next one's start. Never in
+  // a picture, which holds no letters.
+  function placesOf(parts, at, length) {
+    if (!length) {
+      const words = parts.filter((p) => p.node.nodeType === 3);
+      const before = words.find((p) => p.at < at && at <= p.at + p.length);
+      const here = before || words.find((p) => p.at <= at && at <= p.at + p.length);
+      return here ? [{ node: here.node, start: here.from + at - here.at, length: 0 }] : [];
+    }
+    const out = [];
+    for (const p of parts) {
+      const [start, end] = [Math.max(at, p.at), Math.min(at + length, p.at + p.length)];
+      if (start < end) out.push({ node: p.node, start: p.from + start - p.at, length: end - start });
+    }
+    return out;
+  }
+  const rangeOf = (node, start, end, last = node) => {
+    const range = document.createRange();
+    // A picture has no places in it: around it, then.
+    if (node.nodeType === 3) range.setStart(node, start); else range.setStartBefore(node);
+    if (last.nodeType === 3) range.setEnd(last, end); else range.setEndAfter(last);
+    return range;
+  };
+  const plainText = (text) => text.replace(/\s+/g, ' ');
+  // Puts a change in (`on`) or takes it out. Its pieces are the parts of text nodes it cut:
+  // what it puts goes in the first.
+  function flip(mark, on) {
+    if (mark.on === on) return;
+    if (mark.slots) {
+      for (const slot of mark.slots) {
+        const [out, back] = on ? [slot.olds, slot.news] : [slot.news, slot.olds];
+        out.forEach((node) => node.remove());
+        slot.anchor.after(...back);
+      }
+      mark.on = on;
+      mark.text = textOf(shownBy(mark));
+      return;
+    }
+    mark.pieces.forEach((piece, i) => {
+      const { startContainer: node, startOffset: start, endOffset: end } = piece.range;
+      const put = on ? (i ? '' : mark.put) : piece.cut;
+      node.replaceData(start, end - start, put);
+      piece.range.setStart(node, start);
+      piece.range.setEnd(node, start + put.length);
+    });
+    mark.on = on;
+    // The mark's own ends, where the change was one of them.
+    const [first, last] = [mark.pieces[0].range, mark.pieces[mark.pieces.length - 1].range];
+    if (mark.first) mark.range.setStart(first.startContainer, first.startOffset);
+    if (mark.last) mark.range.setEnd(last.endContainer, last.endOffset);
+  }
+  // The nodes of a mark that holds lines, as they are now; and their text.
+  const shownBy = (mark, on = mark.on) => mark.slots.flatMap((slot) => (on ? slot.news : slot.olds));
+  // Its pictures too: one the user put in makes the lines their own.
+  const picturesIn = (node) => (node.nodeName === 'IMG' ? 1 : node.nodeType === 1 ? node.querySelectorAll('img').length : 0);
+  const textOf = (nodes) => nodes.map((node) => node.textContent + HOLD.repeat(picturesIn(node))).join('\n');
+  const holds = (mark) => mark.slots
+    ? mark.slots.every((slot) => editor.contains(slot.anchor)) && shownBy(mark).every((node) => editor.contains(node)) && textOf(shownBy(mark)) === mark.text
+    : editor.contains(mark.range.commonAncestorContainer)
+    && plainText(mark.range.toString()) === plainText(mark.on ? mark.new : mark.old);
+  const lay = (range) => [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+  const relay = (range, ends) => { range.setStart(ends[0], ends[1]); range.setEnd(ends[2], ends[3]); };
+  // Undo and Redo put a text node's old words back whole, and lose where the marks were:
+  // each state the message was left in keeps its own.
+  function keepStage() {
+    fix.stages.push({
+      html: bare(editor),
+      marks: fix.marks.map((mark) => (mark.slots ? { mark, on: mark.on }
+        : { mark, on: mark.on, range: lay(mark.range), pieces: mark.pieces.map((p) => lay(p.range)) })),
+    });
+  }
+  // After an undo or a redo: the marks as they were then, or those still true.
+  function fixUndone() {
+    if (!fix || !fix.marks) return;
+    const html = bare(editor);
+    const stage = fix.stages.find((s) => s.html === html);
+    if (!stage) return fixTyped();
+    fix.marks = stage.marks.map(({ mark, on, range, pieces }) => {
+      mark.on = on;
+      // Undo puts back the very nodes it had.
+      if (mark.slots) {
+        mark.text = textOf(shownBy(mark));
+        return mark;
+      }
+      relay(mark.range, range);
+      pieces.forEach((ends, i) => relay(mark.pieces[i].range, ends));
+      return mark;
+    });
+    fix.current = -1;
+    fixTo(fix.marks.some((mark) => mark.on) ? 'review' : 'refused');
+  }
+  // A word typed in is the user's own: no longer a change to keep or put back.
+  function fixTyped() {
+    if (!fix || !fix.marks) return;
+    if (fix.at === 'accepted' || fix.at === 'refused') return closeFix();
+    const current = fix.marks[fix.current];
+    fix.marks = fix.marks.filter(holds);
+    fix.current = fix.marks.indexOf(current);
+    if (!fix.marks.length) closeFix();
+    else drawFix();
+  }
+  // Changes several marks as one step Undo takes back.
+  function fixStep(change) {
+    beginStep(editor);
+    change();
+    endStep();
+    if (fix.lines) readable(editor);
+    blank();
+    keepStage();
+    changed();
+    state();
+  }
+  // The app is told while a change is on its way or waits for a yes: only this page can take
+  // it back, so the message stays in it until then.
+  let busy = false;
+  function tellBusy(on) {
+    if (on === busy) return;
+    busy = on;
+    post({ t: 'fix', s: session, k: on ? 'busy' : 'free' });
+  }
+  // `back`: the keyboard goes from the bar to the message.
+  function closeFix(back = true) {
+    if (!fix) return;
+    tellBusy(false);
+    clearTimeout(fixTimer);
+    const inBar = fixbar.contains(document.activeElement) || fixpop.contains(document.activeElement);
+    fix = null;
+    fixbar.querySelector('.gone')?.remove();
+    editor.classList.remove('lit', 'dim');
+    document.body.classList.remove('fixing');
+    fixbar.classList.remove('open', 'ask');
+    fixpop.classList.remove('open');
+    marks.className = '';
+    marks.replaceChildren();
+    if (inBar && back) restore();
+    else if (inBar) document.activeElement.blur();
+  }
+  // Leaves the message as the app or a key is about to change it: a proofread still on its
+  // way is dropped, and the original shown for a look goes back to the corrected text.
+  function settleFix(back = true) {
+    if (!fix) return;
+    if (fix.at === 'wait') { post({ t: 'fix', s: session, k: 'stop' }); closeFix(back); }
+    else if (fix.at === 'original') showOriginal(false);
+  }
+  function showOriginal(on) {
+    if (on) fix.marks.forEach((mark) => { mark.kept = mark.on; flip(mark, false); });
+    else fix.marks.forEach((mark) => flip(mark, mark.kept));
+    fix.current = -1;
+    fixTo(on ? 'original' : 'review');
+    changed();
+  }
+  // Goes to state `at`, with the keyboard on the bar's main button when it asks something.
+  function fixTo(at, focus = false) {
+    clearTimeout(fixTimer);
+    // The review and its original have the same bar.
+    const same = [fix.at, at].every((a) => a === 'review' || a === 'original');
+    fix.at = at;
+    tellBusy(['wait', 'review', 'original'].includes(at));
+    fix.since = performance.now();
+    const inBar = fixbar.contains(document.activeElement);
+    const width = same ? 0 : fixbar.offsetWidth;
+    const words = fixsay.lastChild.classList.contains('asked') ? fixsay.lastChild.textContent : '';
+    drawFix();
+    const moves = innerWidth > 500 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const ease = 'cubic-bezier(.2,.8,.2,1)';
+    if (moves && at === 'ask' && !width) fixbar.animate([{ opacity: 0, transform: 'translate(-50%, 16px) scale(.95)' }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: 300, easing: ease });
+    // The bar grows to its new words rather than jump there.
+    if (width && at !== 'say' && moves) {
+      const line = { flexWrap: 'nowrap', whiteSpace: 'nowrap', overflow: 'hidden' };
+      fixbar.animate([{ width: width + 'px', ...line }, { width: fixbar.offsetWidth + 'px', ...line }], { duration: fix.asks ? 380 : 240, easing: ease });
+      // Once there is room for them. What was typed stays where it is while it is worked on,
+      // then goes up as what came of it takes its place.
+      const typed = at === 'wait' && fix.words;
+      if (words && !typed && at !== 'ask') {
+        const gone = document.createElement('span');
+        gone.className = 'gone';
+        gone.setAttribute('aria-hidden', 'true');
+        gone.textContent = words;
+        fixbar.append(gone);
+        gone.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-14px)' }], { duration: 190, easing: ease, fill: 'both' });
+        setTimeout(() => gone.remove(), 190);
+        fixsay.lastChild.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 300, delay: 90, easing: ease, fill: 'backwards' });
+      } else if (!typed) fixsay.lastChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, delay: 110, fill: 'backwards' });
+      Array.from(fixdo.children).forEach((el, i) => el.nodeName !== 'INPUT' && el.animate([{ opacity: 0, transform: fix.asks ? 'translateX(-10px)' : 'none' }, { opacity: 1, transform: 'none' }], { duration: fix.asks ? 280 : 180, delay: 110 + (fix.asks ? i * 25 : 0), easing: ease, fill: 'backwards' }));
+    }
+    if (focus || inBar) fixMain().focus({ preventScroll: true });
+    if (at === 'accepted' || at === 'refused') fixTimer = setTimeout(() => closeFix(), 6000);
+  }
+  // Where the keyboard goes in the bar.
+  const fixMain = () => fixdo.querySelector('input') || fixdo.querySelector('.main') || fixdo.querySelector('button');
+  const ICONS = { close: 'M18 6 6 18M6 6l12 12', previous: 'm15 18-6-6 6-6', next: 'm9 18 6-6-6-6' };
+  // The bar's own words: Fix grammar's, or those of any other change.
+  const said = (name, from = fixbar) => (fix.lines && from.dataset['edit' + name[0].toUpperCase() + name.slice(1)]) || from.dataset[name];
+  function askFor(asks, words, part) {
+    fix = { at: 'ask', asks, words, part, lines: [], marks: null, stages: [], current: -1, boxes: [], counts: [], buttons: [] };
+    fixTo('ask', true);
+  }
+  // The field in the bar, with what was typed when it comes back to it (Stop).
+  function askField() {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = fix.words;
+    input.placeholder = fix.asks.hint;
+    input.setAttribute('aria-label', fix.asks.hint);
+    input.addEventListener('input', () => { fixdo.querySelector('.main').disabled = !input.value.trim(); });
+    // The app gives the page the keyboard, as for the message.
+    input.addEventListener('focus', () => post({ t: 'focus', s: session }));
+    return input;
+  }
+  const fixButton = (act, look = '', label = said(act)) => {
+    const button = document.createElement('button');
+    button.dataset.act = act;
+    button.className = look;
+    if (ICONS[act] && look === 'icon') {
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[act]}"/></svg>`;
+    } else button.textContent = label;
+    return button;
+  };
+  function drawFix() {
+    const at = fix.at;
+    const reviewing = at === 'review' || at === 'original';
+    const words = {
+      ask: '', wait: fix.words || said('working'), accepted: said('accepted'), refused: said('refused'), say: fix.say,
+    }[at] ?? (fix.anew ? fix.note || fixbar.dataset.editName : null) ?? fix.counts[fix.marks.filter((mark) => (at === 'original' ? mark.kept : mark.on)).length];
+    // Said again only when it changes, so a screen reader doesn't repeat it.
+    if (fixsay.lastChild.textContent !== words) fixsay.lastChild.textContent = words;
+    const asked = at === 'wait' && !!fix.words;
+    fixsay.lastChild.classList.toggle('asked', asked);
+    // The user's own words say nothing of what goes on: that is said instead.
+    fixsay.lastChild.setAttribute('aria-hidden', String(asked));
+    const working = asked ? said('working') : '';
+    if (fixbusy.textContent !== working) fixbusy.textContent = working;
+    fixbar.classList.toggle('ask', at === 'ask');
+    fixbar.setAttribute('aria-label', said('name'));
+    fixpop.setAttribute('aria-label', said('word'));
+    fixsay.classList.toggle('long', (at === 'say' && !!fix.buttons.length) || (reviewing && !!fix.note));
+    const buttons = at === 'ask' ? [askField(), fixButton('close', 'icon'), Object.assign(fixButton('go', 'main', fix.asks.go), { disabled: !fix.words })]
+      : at === 'wait' ? [fixButton('stop')]
+      : at === 'accepted' || at === 'refused' ? [fixButton('undo')]
+        : at === 'say' ? [...fix.buttons.map(([act, label]) => fixButton(act, 'second', label)), fixButton('close')]
+          // Written anew, there is nothing to go through nor to compare it with.
+          : fix.anew ? [fixButton('refuse'), fixButton('accept', 'main')]
+          : [fixButton('previous', 'icon'), fixButton('next', 'icon'), Object.assign(document.createElement('span'), { className: 'sep' }), fixButton('original'), fixButton('refuse'), fixButton('accept', 'main')];
+    const toggle = buttons.find((b) => b.dataset.act === 'original');
+    if (toggle) toggle.setAttribute('aria-pressed', String(at === 'original'));
+    const held = fixdo.contains(document.activeElement) && document.activeElement.dataset.act;
+    fixdo.replaceChildren(...buttons);
+    if (held) fixdo.querySelector(`[data-act="${held}"]`)?.focus({ preventScroll: true });
+    fixbar.classList.add('open');
+    document.body.classList.add('fixing');
+    // The whole message is lit; of a selection, only that part waits.
+    if (at === 'wait' && !fix.part) {
+      editor.classList.remove('dim');
+      editor.classList.add('lit');
+    } else if (editor.classList.contains('lit') && !editor.classList.contains('dim')) {
+      editor.classList.add('dim');
+      setTimeout(() => editor.classList.contains('dim') && editor.classList.remove('lit', 'dim'), 400);
+    }
+    marks.classList.toggle('wait', at === 'wait');
+    marks.classList.toggle('leave', at === 'accepted');
+    if (!reviewing && at !== 'accepted') fix.current = -1;
+    drawMarks();
+  }
+  // The marks, under the words they are for, a box a line.
+  function drawMarks() {
+    if (!fix) return;
+    const from = marks.getBoundingClientRect();
+    const boxes = [];
+    // Drawn again, they go on from where they were.
+    const since = Math.round(performance.now() - fix.since);
+    fix.boxes = [];
+    const box = (all, look, i) => {
+      const range = all.cloneRange();
+      const { endContainer: end, endOffset } = range;
+      // Not the space after the word.
+      if (end.nodeType === 3 && endOffset > 1 && /\s/.test(end.data[endOffset - 1])) range.setEnd(end, endOffset - 1);
+      const rects = [];
+      for (const rect of range.getClientRects()) {
+        if (rect.width < 1) continue;
+        const last = rects[rects.length - 1];
+        // One box across a link's or bold's edge, not two that overlap.
+        if (fix.lines && last && Math.abs(rect.left - last.right) < 1 && rect.top < last.bottom - 4 && rect.bottom > last.top + 4) {
+          const top = Math.min(last.top, rect.top);
+          rects[rects.length - 1] = new DOMRect(last.left, top, rect.right - last.left, Math.max(last.bottom, rect.bottom) - top);
+        } else rects.push(rect);
+      }
+      for (const rect of rects) {
+        fix.boxes.push({ rect, i });
+        const el = document.createElement('i');
+        el.className = look;
+        el.style.cssText = `left:${rect.left - from.left - 2}px;top:${rect.top - from.top - 1}px;width:${rect.width + 4}px;height:${rect.height + 2}px;animation-delay:${Math.min(i, 12) * 40 - since}ms`;
+        boxes.push(el);
+      }
+    };
+    if ((fix.at === 'wait' || fix.at === 'ask') && fix.part) box(fix.part, '', 0);
+    if (!fix.anew && (fix.at === 'review' || fix.at === 'accepted')) {
+      fix.marks.forEach((mark, i) => {
+        for (const range of mark.slots ? rangesOf(mark) : [mark.range]) if (mark.on || fix.at === 'review') box(range, `${mark.on ? '' : 'off'} ${i === fix.current ? 'cur' : ''}`, i);
+      });
+    }
+    marks.replaceChildren(...boxes);
+    const mark = fix.at === 'review' && fix.marks[fix.current];
+    const under = mark && fix.boxes.filter(({ i }) => i === fix.current).pop()?.rect;
+    fixpop.classList.toggle('open', !!under);
+    if (!under) return;
+    fixwas.classList.toggle('lines', !!mark.slots);
+    if (mark.slots) fixwas.replaceChildren(...lookOf(mark));
+    else fixwas.textContent = mark.on ? mark.old : mark.new;
+    fixwas.classList.toggle('off', mark.on);
+    // Of what was only added there is nothing to show, nor to put back.
+    const added = mark.on && !fixwas.textContent.trim() && !fixwas.querySelector('img');
+    if (added) fixwas.replaceChildren();
+    fixto.textContent = mark.on && mark.slots ? newLinks(mark).map((href) => '→ ' + href).join(' ') : '';
+    fixto.title = fixto.textContent;
+    fixswap.textContent = added ? fixswap.dataset.out : said(mark.on ? 'back' : 'again', fixswap);
+    const { offsetWidth: width, offsetHeight: height } = fixpop;
+    // After the first line that was added with room for it, clear of the bar; anything else
+    // under its mark, or above all of it.
+    const own = fix.boxes.filter(({ i }) => i === fix.current).map(({ rect }) => rect);
+    const beside = added && own.find((rect) => rect.right + 10 + width < innerWidth - 8 && rect.top > 8 && rect.bottom < innerHeight - 70);
+    const above = Math.min(...own.map((rect) => rect.top));
+    const top = beside ? (beside.top + beside.bottom - height) / 2 : under.bottom + 6 + height < innerHeight - 60 ? under.bottom + 6 : above - height - 6;
+    fixpop.style.left = (beside ? beside.right + 10 : Math.max(8, Math.min(under.left - 4, innerWidth - width - 8))) + 'px';
+    fixpop.style.top = Math.max(8, top) + 'px';
+  }
+  // The addresses of the links a mark puts on words that didn't have them.
+  function newLinks(mark) {
+    const links = (nodes) => nodes.flatMap((node) => (node.nodeType !== 1 ? [] : [...(node.nodeName === 'A' ? [node] : []), ...node.querySelectorAll('a[href]')]));
+    const key = (a) => a.getAttribute('href') + '\n' + a.textContent;
+    const had = new Set(links(shownBy(mark, false)).map(key));
+    return [...new Set(links(shownBy(mark, true)).filter((a) => !had.has(key(a))).map((a) => a.getAttribute('href')))];
+  }
+  function pickMark(i) {
+    fix.current = i;
+    marks.classList.remove('land');
+    drawMarks();
+    const rect = fix.boxes.find((b) => b.i === i)?.rect;
+    // Clear of the bar over the message's foot.
+    if (rect && (rect.top < 24 || rect.bottom > innerHeight - 130)) {
+      scrollBy(0, rect.top - innerHeight / 3);
+      drawMarks();
+    }
+  }
+  function fixAct(act) {
+    if (!fix) return;
+    const { marks: all, current } = fix;
+    if (act === 'go') {
+      const words = fixdo.querySelector('input').value.trim();
+      if (!words || fix.sent) return;
+      fix.sent = true;
+      fix.words = words;
+      post({ t: 'fix', s: session, k: 'words', text: words });
+    } else if (act === 'stop') {
+      // Back to what was typed, to say it another way.
+      if (fix.asks) {
+        post({ t: 'fix', s: session, k: 'stop' });
+        askFor(fix.asks, fix.words, fix.part);
+      } else {
+        settleFix();
+        editor.focus();
+      }
+    }
+    else if (act === 'close') { closeFix(); editor.focus(); }
+    else if (act === 'original') showOriginal(fix.at === 'review');
+    else if (act === 'accept') {
+      if (fix.at === 'original') showOriginal(false);
+      fix.current = -1;
+      const { anew } = fix;
+      if (anew) closeFix(); else fixTo('accepted');
+      editor.focus();
+      // To go on writing after it.
+      if (anew) { getSelection().selectAllChildren(editor); getSelection().collapseToEnd(); }
+    } else if (act === 'refuse') {
+      if (fix.at === 'original') showOriginal(false);
+      all.forEach((mark) => { mark.kept = mark.on; });
+      fixStep(() => all.forEach((mark) => flip(mark, false)));
+      fixTo('refused');
+      editor.focus();
+    } else if (act === 'undo') {
+      // Accepted: the text as it was. Rejected: the corrections again, to look at.
+      const back = fix.at === 'refused';
+      if (!back) all.forEach((mark) => { mark.kept = mark.on; });
+      fixStep(() => all.forEach((mark) => flip(mark, back && mark.kept !== false)));
+      fixTo(back ? 'review' : 'refused', back);
+      if (!back) editor.focus();
+    } else if (act === 'previous' || act === 'next') {
+      if (fix.at === 'original') showOriginal(false);
+      const by = act === 'next' ? 1 : -1;
+      pickMark(current < 0 ? (by > 0 ? 0 : all.length - 1) : (current + by + all.length) % all.length);
+    } else if (act === 'swap') {
+      const mark = all[current];
+      fixStep(() => flip(mark, !mark.on));
+      fix.current = -1;
+      // Nothing left corrected: the same as rejecting them all.
+      if (all.some((m) => m.on)) drawFix();
+      else fixTo('refused');
+      if (!fixbar.contains(document.activeElement)) editor.focus();
+    } else post({ t: 'fix', s: session, k: act });
+  }
+  for (const bar of [fixbar, fixpop]) {
+    bar.addEventListener('mousedown', (event) => { if (event.target.nodeName !== 'INPUT') event.preventDefault(); });
+    bar.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (button) fixAct(button === fixswap ? 'swap' : button.dataset.act);
+    });
+    bar.addEventListener('keydown', (event) => {
+      // A language's own keyboard composes with these keys.
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Escape') { event.preventDefault(); fixEscape(); return; }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        const stops = [...(fixpop.classList.contains('open') ? [fixswap] : []), ...fixdo.querySelectorAll('input, button:not(:disabled)')];
+        const to = stops.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1);
+        if (stops[to]) stops[to].focus(); else { restore(); }
+        return;
+      }
+      if (event.target.nodeName === 'INPUT') {
+        if (event.key === 'Enter') { event.preventDefault(); fixAct('go'); }
+        return;
+      }
+      if (event.key === 'Enter' || event.key === ' ' || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
+      // Anything else is for the message: a letter types there, ⌘Z undoes there.
+      restore();
+      if (event.metaKey || event.ctrlKey) {
+        event.preventDefault();
+        editor.dispatchEvent(new KeyboardEvent('keydown', event));
+      }
+    });
+  }
+  // Escape: the word's box, then the proofread itself, as if rejected (Undo has it back).
+  function fixEscape() {
+    if (fix.at === 'wait') fixAct('stop');
+    else if (fix.current >= 0 && fix.at === 'review') { fix.current = -1; drawMarks(); }
+    else if (fix.at === 'review' || fix.at === 'original') fixAct('refuse');
+    else fixAct('close');
+  }
+  editor.addEventListener('beforeinput', (event) => {
+    if (!fix) return;
+    if (fix.at === 'wait') event.preventDefault();
+    else if (fix.at === 'original') showOriginal(false);
+  }, true);
+  for (const type of ['paste', 'drop', 'cut']) {
+    editor.addEventListener(type, (event) => {
+      if (fix?.at !== 'wait') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
+  editor.addEventListener('keydown', (event) => {
+    if (!fix || event.isComposing) return;
+    const stop = () => { event.preventDefault(); event.stopImmediatePropagation(); };
+    if (event.key === 'Escape') { stop(); fixEscape(); }
+    // Writing help's key goes to the bar while it asks something.
+    else if (is(event, 'ai') && fixdo.querySelector('button')) { stop(); fixMain().focus(); }
+    // The page's own edits (a tab, a list, Undo) don't ask `beforeinput`.
+    else if (fix.at === 'wait' && !['send', 'later', 'save', 'discard', 'full'].some((key) => is(event, key))
+      && (event.key === 'Tab' || event.key === 'Enter' || event.key === 'Backspace' || event.metaKey || event.ctrlKey)) stop();
+    else if (fix.at === 'original' && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') showOriginal(false);
+  }, true);
+  editor.addEventListener('click', (event) => {
+    if (fix?.at !== 'review') return;
+    const hit = fix.boxes.find(({ rect }) => event.clientX >= rect.left - 2 && event.clientX <= rect.right + 2
+      && event.clientY >= rect.top - 2 && event.clientY <= rect.bottom + 2);
+    const i = hit ? hit.i : -1;
+    if (i >= 0 || fix.current >= 0) pickMark(i === fix.current ? -1 : i);
+  });
+  new ResizeObserver(() => drawMarks()).observe(editor);
+  addEventListener('scroll', () => { if (fix?.current >= 0) drawMarks(); }, { passive: true });
+  addEventListener('resize', () => drawMarks());
+
+  // A change of words in one place, `parts` being where the text is.
+  function wordMark(parts, change) {
+    const pieces = placesOf(parts, change.at + change.skip, change.cut)
+      .map(({ node, start, length }) => ({ range: rangeOf(node, start, start + length), cut: node.data.slice(start, start + length) }));
+    const wide = placesOf(parts, change.at, change.old.length);
+    const [first, last] = [wide[0], wide[wide.length - 1]];
+    const words = (text) => text.replaceAll(HOLD, '');
+    return pieces.length && first && {
+      ...change, old: words(change.old), new: words(change.new), on: false, pieces,
+      first: change.skip === 0, last: change.skip + change.cut === change.old.length,
+      range: rangeOf(first.node, first.start, last.start + last.length, last.node),
+    };
+  }
+  // The marks are ready: what they change is changed, and shown.
+  function fixLand() {
+    if (!fix.marks.length) return window.maille.proofreadSays(said('none'), []);
+    keepStage();
+    fixStep(() => fix.marks.forEach((mark) => flip(mark, true)));
+    marks.classList.add('land');
+    setTimeout(() => marks.classList.remove('land'), 1600);
+    // Return accepts at once, unless the keyboard has gone elsewhere meanwhile.
+    fixTo('review', document.hasFocus() && [editor, document.body].includes(document.activeElement) || fixbar.contains(document.activeElement));
+  }
+
+  // --- The message as lines, for a change of more than letters ---
+  // The app reads the message as lines (`ai::rewrite::Line`), whatever elements they are in,
+  // and answers with what to change. A line that doesn't change keeps its nodes. Of one that
+  // does, the words that stay are drawn with the elements they were in, and the bold, links
+  // and kinds of line are the answer's. All of it is made here, from text: nothing is HTML.
+  const HOLD = '\ufffc';
+  const LINE = /^(P|DIV|LI|UL|OL|BLOCKQUOTE|H[1-6]|PRE|TABLE|THEAD|TBODY|TFOOT|TR|TD|TH|CAPTION|HR)$/;
+  const isList = (el) => el.nodeName === 'UL' || el.nodeName === 'OL';
+  const upFrom = (node) => {
+    const up = [];
+    for (let at = node.parentNode; at !== editor; at = at.parentNode) up.push(at);
+    return up;
+  };
+  // Every line of the message with something on it, those of `part` marked `sent`.
+  function readLines(part) {
+    const lines = [];
+    // How many lines each element is around.
+    const owners = new Map();
+    let line = null;
+    let blanks = [];
+    const leaf = (node, text) => {
+      if (!line) {
+        line = { leaves: [], text: '', blanks, br: null };
+        blanks = [];
+        lines.push(line);
+      }
+      line.leaves.push({ node, from: 0, at: line.text.length, length: text.length });
+      line.text += text;
+    };
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        const kept = getComputedStyle(node.parentElement).whiteSpace.startsWith('pre');
+        if (!node.data || (!kept && !node.data.trim() && (/[\n\t]/.test(node.data) || !line))) return;
+        leaf(node, node.data.replace(/[\n\r\t\ufffc]/g, ' '));
+      } else if (node.nodeName === 'IMG') {
+        leaf(node, HOLD);
+      } else if (node.nodeName === 'BR') {
+        if (line) { line.br = node; line = null; return; }
+        let top = node;
+        while (top.parentNode !== editor && !isList(top.parentNode) && !top.parentNode.textContent.trim() && !top.parentNode.querySelector('img')) top = top.parentNode;
+        if (!blanks.includes(top)) blanks.push(top);
+      } else if (node.nodeType === 1) {
+        const block = LINE.test(node.nodeName);
+        if (block) line = null;
+        if (node.nodeName === 'HR') leaf(node, HOLD);
+        else node.childNodes.forEach(walk);
+        if (block) line = null;
+      }
+    };
+    editor.childNodes.forEach(walk);
+    const real = [];
+    for (const each of lines) {
+      // Only spaces: an empty line.
+      if (!each.text.trim()) {
+        const next = lines[lines.indexOf(each) + 1];
+        const [first] = each.leaves;
+        const [box] = upFrom(first.node).filter((el) => LINE.test(el.nodeName));
+        if (next) next.blanks = [...each.blanks, ...(box && !box.textContent.trim() ? [box] : []), ...next.blanks];
+        continue;
+      }
+      for (const el of new Set(each.leaves.flatMap(({ node }) => upFrom(node)))) owners.set(el, (owners.get(el) || 0) + 1);
+      real.push(each);
+    }
+    const boxes = [];
+    let item = null;
+    real.forEach((each, i) => {
+      const all = (el) => each.leaves.every(({ node }) => el.contains(node));
+      const up = upFrom(each.leaves[0].node);
+      // What the line's own nodes are in.
+      let home = up.find((el) => all(el) && (LINE.test(el.nodeName) || owners.get(el) > 1)) || editor;
+      each.home = home;
+      const top = (node) => { while (node.parentNode !== home) node = node.parentNode; return node; };
+      const [from, to] = [top(each.leaves[0].node), top(each.leaves[each.leaves.length - 1].node)];
+      each.nodes = [];
+      for (let node = from; ; node = node.nextSibling) { each.nodes.push(node); if (node === to) break; }
+      if (each.br && each.br.parentNode !== home) each.br = null;
+      const table = up.filter((el) => el.nodeName === 'TABLE').pop();
+      const lists = up.filter(isList);
+      const quote = up.filter((el) => el.nodeName === 'BLOCKQUOTE').pop();
+      const li = up.find((el) => el.nodeName === 'LI');
+      const heading = up.find((el) => /^H[1-6]$/.test(el.nodeName));
+      const laid = table || up.find((el) => el.nodeName === 'PRE') || each.leaves.find(({ node }) => node.nodeName === 'HR');
+      each.kind = laid ? 'cell' : lists.length ? lists[0].nodeName.toLowerCase()
+        : heading ? 'h' + Math.min(3, heading.nodeName[1]) : quote ? 'quote' : 'p';
+      const inList = !laid && lists.length > 0;
+      each.depth = inList ? lists.length : 0;
+      each.cont = inList && li === item;
+      item = inList ? li : null;
+      each.box = laid ? table || null : lists[lists.length - 1] || quote || null;
+      if (each.box && !boxes.includes(each.box)) boxes.push(each.box);
+      each.within = each.box ? boxes.indexOf(each.box) + 1 : null;
+      // The largest element that is this line and no other.
+      each.solo = home !== editor && owners.get(home) === 1;
+      if (each.solo) {
+        let unit = home;
+        while (unit.parentNode !== editor && unit.parentNode !== each.box && !isList(unit.parentNode) && owners.get(unit.parentNode) === 1) unit = unit.parentNode;
+        if (inList && unit.nodeName !== 'LI') each.solo = false;
+        else each.unit = unit;
+      }
+      each.fixed = !!laid || (home !== editor && !LINE.test(home.nodeName))
+        || each.nodes.some((node) => owners.get(node) > 1);
+      each.i = i;
+    });
+    // What an edit must leave alone is told from all of them (`others`).
+    real.forEach((each) => { each.all = real; });
+    if (!part) return real;
+    for (const each of real) {
+      const at = each.leaves.filter(({ node }) => part.intersectsNode(node));
+      if (!at.length) { each.out = true; continue; }
+      const place = (leaf, container, offset, none) => leaf.at + (leaf.node === container ? offset : none);
+      const [first, last] = [at[0], at[at.length - 1]];
+      const from = place(first, part.startContainer, part.startOffset, 0);
+      const to = place(last, part.endContainer, part.endOffset, last.length);
+      if (!each.text.slice(from, to).trim()) { each.out = true; continue; }
+      const whole = !each.text.slice(0, from).trim() && !each.text.slice(to).trim();
+      each.sel = whole ? null : [from, to];
+    }
+    const sent = real.filter((each) => !each.out);
+    for (const each of real) each.part = !!each.box && real.some((other) => other.box === each.box && other.out);
+    return sent;
+  }
+  // Bold, italic, underlined and struck, as `ai::rewrite` counts them, and the element or the
+  // style that says so.
+  const LOOKS = { B: 1, STRONG: 1, I: 2, EM: 2, U: 4, S: 8, STRIKE: 8, DEL: 8 };
+  const STYLED = [
+    [1, 'font-weight', (v) => v === 'bold' || v === 'bolder' || v >= 600],
+    [2, 'font-style', (v) => v === 'italic' || v === 'oblique'],
+    [4, 'text-decoration-line', (v) => v.includes('underline')],
+    [8, 'text-decoration-line', (v) => v.includes('line-through')],
+  ];
+  // The inline elements around `node`, from the outside in.
+  const inlineOf = (node) => {
+    const up = upFrom(node);
+    const block = up.findIndex((el) => LINE.test(el.nodeName));
+    return (block < 0 ? up : up.slice(0, block)).reverse();
+  };
+  function lookAt(node) {
+    let f = 0;
+    let a = null;
+    for (const el of inlineOf(node)) {
+      if (el.nodeName === 'A') a = el.getAttribute('href');
+      f |= LOOKS[el.nodeName] || 0;
+      for (const [bit, name, is] of STYLED) {
+        const value = el.style.getPropertyValue(name);
+        if (value && is(value)) f |= bit;
+        else if (value && bit < 4) f &= ~bit;
+      }
+    }
+    return { f, a };
+  }
+  const asGiven = (line) => ({
+    kind: line.kind, depth: line.depth, cont: line.cont, within: line.within, whole: !line.part,
+    solo: line.solo, fixed: line.fixed, sel: line.sel || null,
+    runs: line.leaves.map(({ node, at, length }) => ({
+      t: line.text.slice(at, at + length), ...lookAt(node),
+      hold: line.text[at] === HOLD ? fix.pictures.push(node) : null,
+      alt: node.alt || null,
+    })),
+  });
+  // The marks for the app's `edits`: every new node is made before any is put in.
+  function makeEdits(edits) {
+    const { lines } = fix;
+    return edits.flatMap((edit) => {
+      if (edit.op === 'words') return edit.changes.map((change) => wordMark(lines[edit.line].leaves, change)).filter(Boolean);
+      const slots = edit.op === 'picture' ? pictureSlots(edit) : edit.op === 'content' ? contentSlots(edit) : lineSlots(edit);
+      if (!slots.length) return [];
+      const mark = { on: false, slots, touched: new Set(slots.flatMap((slot) => slot.touched || [])) };
+      mark.text = textOf(shownBy(mark));
+      return [mark];
+    });
+  }
+  // Where a mark's nodes go: right after an empty text node, which stays.
+  const slotAt = (before, olds, news, touched) => {
+    const anchor = document.createTextNode('');
+    before(anchor);
+    return { anchor, olds, news, touched };
+  };
+  function contentSlots({ line, segs }) {
+    const { nodes } = fix.lines[line];
+    const touched = [];
+    const news = inlineFrom(segs, touched, false);
+    return [slotAt((anchor) => nodes[0].before(anchor), nodes, news, touched)];
+  }
+  // A picture alone, with the link that is only around it.
+  function pictureSlots({ hold }) {
+    let node = held(hold);
+    while (node.parentNode.nodeName === 'A' && node.parentNode.childNodes.length === 1) node = node.parentNode;
+    return [slotAt((anchor) => node.before(anchor), [node], [], [])];
+  }
+  // The nodes of `segs`: their words with the elements they had, less what the answer says
+  // itself. New words look like those before them.
+  function inlineFrom(segs, touched, resized, near = null) {
+    const pieces = [];
+    for (const seg of segs) {
+      if (seg.line === null) {
+        pieces.push(seg.hold === null ? { ...seg, text: seg.t } : { ...seg, node: held(seg.hold) });
+        continue;
+      }
+      const { leaves } = fix.lines[seg.line];
+      for (const { node, start, length } of placesOf(leaves, seg.at, seg.n)) {
+        pieces.push(node.nodeType === 3 ? { ...seg, text: node.data.slice(start, start + length), like: node } : { ...seg, node, like: node });
+      }
+    }
+    let like = pieces.find((piece) => piece.like)?.like || near;
+    const out = document.createDocumentFragment();
+    let open = [];
+    for (const piece of pieces) {
+      if (piece.like) like = piece.like;
+      const wraps = wrapsOf(piece, like, resized);
+      let same = 0;
+      while (same < open.length && same < wraps.length && open[same].key === wraps[same].key) same += 1;
+      open = open.slice(0, same);
+      for (const { key, el } of wraps.slice(same)) {
+        (open.length ? open[open.length - 1].el : out).append(el);
+        open.push({ key, el });
+      }
+      const node = piece.node ? piece.node.cloneNode(false) : document.createTextNode(piece.text);
+      (open.length ? open[open.length - 1].el : out).append(node);
+      if (piece.new) touched.push(node);
+    }
+    return Array.from(out.childNodes);
+  }
+  const held = (id) => fix.pictures[id - 1];
+  const ids = new WeakMap();
+  let lastId = 0;
+  const idOf = (el) => { if (!ids.has(el)) ids.set(el, ++lastId); return ids.get(el); };
+  function wrapsOf({ f, a }, like, resized) {
+    const wraps = [];
+    let left = f;
+    let link = a;
+    for (const was of like ? inlineOf(like) : []) {
+      let el = was.cloneNode(false);
+      el.removeAttribute(DIM);
+      el.removeAttribute(CLEAR);
+      if (was.nodeName === 'A') {
+        if (link === null || was.getAttribute('href') !== link) continue;
+        link = null;
+      }
+      const look = LOOKS[was.nodeName];
+      if (look && !(f & look)) {
+        // Its colour or size stays.
+        const span = document.createElement('span');
+        if (el.getAttribute('style')) span.setAttribute('style', el.getAttribute('style'));
+        el = span;
+      } else if (look) left &= ~look;
+      for (const [bit, name, is] of STYLED) {
+        const value = el.style.getPropertyValue(name);
+        if (!value) continue;
+        if (is(value) && f & bit) left &= ~bit;
+        else if (is(value) || (bit < 4 && f & bit)) el.style.removeProperty(bit < 4 ? name : 'text-decoration');
+      }
+      if (resized) {
+        el.style.removeProperty('font-size');
+        el.removeAttribute('size');
+      }
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+      if ((el.nodeName === 'SPAN' || el.nodeName === 'FONT') && !el.attributes.length) continue;
+      wraps.push({ key: `${idOf(was)} ${el.outerHTML}`, el });
+    }
+    if (link !== null) {
+      const el = document.createElement('a');
+      const href = safeHref(link);
+      if (href) { el.setAttribute('href', href); wraps.unshift({ key: 'a ' + href, el }); }
+    }
+    for (const [bit, tag] of [[1, 'b'], [2, 'i'], [4, 'u'], [8, 's']]) {
+      if (left & bit) wraps.push({ key: tag, el: document.createElement(tag) });
+    }
+    return wraps;
+  }
+  // The nodes that are line `i` and nothing else.
+  const nodesOf = (line) => (line.solo ? [line.unit] : line.br ? [...line.nodes, line.br] : line.nodes);
+  const blankLine = () => { const el = document.createElement('div'); el.append(document.createElement('br')); return el; };
+  // The largest element with nothing else in it than `node`, which would be left empty.
+  function aroundOnly(node) {
+    const alone = (el) => Array.from(el.childNodes).every((child) => child === node || (child.nodeType === 3 && !child.data.trim()));
+    while (node.parentNode !== editor && alone(node.parentNode)) node = node.parentNode;
+    return node;
+  }
+  // Whether something else than `lines` is in `node`: a list in a quote, a table in a list.
+  const others = (node, lines) => lines[0].all.some((line) => !lines.includes(line) && line.leaves.some((leaf) => node.contains(leaf.node)));
+  function lineSlots({ from, to, place, news }) {
+    const { lines } = fix;
+    const olds = lines.slice(from, to);
+    const near = olds[0] || lines[place.line];
+    // Between lines that have an empty one between them, so has a new one.
+    const next = lines[to];
+    const spaced = near.home.nodeName !== 'P' && (olds.length > 1 ? olds.slice(1).some((line) => line.blanks.length)
+      : [lines[place ? place.line : from], next, lines[lines.length - 1]].some((line) => line && line.i > 0 && line.blanks.length));
+    const touched = [];
+    if (place) {
+      const at = lines[place.line];
+      const nodes = place.outside && at.box && !others(at.box, lines.filter((line) => line.box === at.box)) ? [at.box] : nodesOf(at);
+      const made = place.outside ? blocksFrom(news, touched, spaced, at) : itemsFrom(news, touched, at);
+      const gap = place.outside && spaced ? [blankLine()] : [];
+      const all = place.after ? [...gap, ...made] : [...made, ...gap];
+      const last = nodes[nodes.length - 1];
+      return [slotAt((anchor) => (place.after ? (at.end || last).after(anchor) : nodes[0].before(anchor)), [], all, touched)]
+        .map((slot) => { if (place.after) at.end = slot.anchor; return slot; });
+    }
+    const gone = [];
+    const add = (node) => { if (!gone.some((one) => one.contains(node))) gone.push(node); };
+    const boxed = (box) => olds.filter((line) => line.box === box).length === lines.filter((line) => line.box === box).length && !olds.some((line) => line.box === box && line.part) && !others(box, olds);
+    olds.forEach((line, k) => {
+      if (k > 0) line.blanks.forEach(add);
+      if (line.box && boxed(line.box)) add(!news.length && line.box.nodeName === 'TABLE' ? aroundOnly(line.box) : line.box);
+      else nodesOf(line).forEach(add);
+    });
+    // Lines taken out take the empty one after them, or at the end the one before.
+    if (!news.length && !gone.some((node) => node.nodeName === 'LI')) {
+      if (next && (olds[0].blanks.length || olds[0].i === 0)) next.blanks.forEach(add);
+      else if (!next) olds[0].blanks.forEach(add);
+    }
+    // Never takes with it what the change is not about.
+    if (gone.some((node) => others(node, olds))) return [];
+    const inItem = gone[0].nodeName === 'LI';
+    const made = !news.length ? [] : inItem ? itemsFrom(news, touched, near) : blocksFrom(news, touched, spaced, near);
+    // Neighbours go together; the first place takes what is new.
+    gone.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    const slots = [];
+    let run = [];
+    const end = () => {
+      if (!run.length) return;
+      const olds = run;
+      slots.push(slotAt((anchor) => olds[0].before(anchor), olds, slots.length ? [] : made, slots.length ? [] : touched));
+      run = [];
+    };
+    for (const node of gone) {
+      if (run.length && run[run.length - 1].nextSibling !== node) end();
+      run.push(node);
+    }
+    end();
+    return slots;
+  }
+  const lineFrom = (el, { segs, kind }, touched, near) => {
+    const from = segs.find((seg) => seg.line !== null);
+    const was = from && fix.lines[from.line].kind;
+    const resized = /^h/.test(kind) !== /^h/.test(was || kind);
+    const like = near.leaves.find(({ node }) => node.nodeType === 3)?.node;
+    el.append(...inlineFrom(segs, touched, resized, !from && !/^h/.test(near.kind) && !/^h/.test(kind) ? like : null));
+    return el;
+  };
+  function itemsFrom(news, touched, near) {
+    return news.map((line) => {
+      const li = document.createElement(near.unit && near.unit.nodeName === 'LI' ? 'li' : 'div');
+      return allNew(lineFrom(li, line, touched, near), line, touched);
+    });
+  }
+  // All of a line that was something else, or wasn't there, is marked.
+  function allNew(el, line, touched) {
+    const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (nodes.nextNode()) touched.push(nodes.currentNode);
+    return el;
+  }
+  function blocksFrom(news, touched, spaced, near) {
+    const out = [];
+    let lists = [];
+    let item = null;
+    for (const line of news) {
+      const list = line.kind === 'ul' || line.kind === 'ol';
+      if (!list) {
+        lists = [];
+        item = null;
+        const from = line.segs.find((seg) => seg.line !== null);
+        const old = from && fix.lines[from.line];
+        const same = old && old.kind === line.kind && old.solo;
+        const tag = line.kind === 'quote' ? 'blockquote' : /^h/.test(line.kind) ? line.kind : near.home.nodeName === 'P' ? 'p' : 'div';
+        const el = same ? old.unit.cloneNode(false) : document.createElement(tag);
+        const align = old && old.solo && old.home.style.textAlign;
+        if (!same && align) el.style.textAlign = align;
+        if (out.length && spaced) out.push(blankLine());
+        out.push(allNew(lineFrom(el, line, touched, near), line, touched));
+        continue;
+      }
+      if (line.cont && item) {
+        item.append(document.createElement('br'));
+        allNew(lineFrom(item, line, touched, near), line, touched);
+        continue;
+      }
+      const depth = Math.max(1, line.depth);
+      while (lists.length > depth) lists.pop();
+      if (lists.length === depth && lists[depth - 1].nodeName.toLowerCase() !== line.kind) lists.pop();
+      while (lists.length < depth) {
+        const el = document.createElement(line.kind);
+        const over = lists[lists.length - 1];
+        if (over) {
+          if (!over.lastChild) over.append(document.createElement('li'));
+          over.lastChild.append(el);
+        } else {
+          if (out.length && spaced) out.push(blankLine());
+          out.push(el);
+        }
+        lists.push(el);
+      }
+      item = document.createElement('li');
+      lists[depth - 1].append(item);
+      allNew(lineFrom(item, line, touched, near), line, touched);
+    }
+    return out;
+  }
+  // The text a mark that holds lines is over: what is new in it, or else all of it. One that
+  // took lines out is over the word beside them.
+  function rangesOf(mark) {
+    const texts = (nodes) => nodes.flatMap((node) => {
+      if (node.nodeType === 3) return [node];
+      const all = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const found = [];
+      while (all.nextNode()) found.push(all.currentNode);
+      return found;
+    }).filter((node) => node.data.trim());
+    const here = texts(shownBy(mark));
+    const touched = mark.on ? here.filter((node) => mark.touched.has(node)) : here;
+    if (here.length) return (touched.length ? touched : here).map((node) => rangeOf(node, 0, node.length));
+    const { anchor } = mark.slots[0];
+    let before = null;
+    let after = null;
+    const all = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    while (all.nextNode() && !after) {
+      const node = all.currentNode;
+      if (!node.data.trim()) continue;
+      if (node.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING) before = node;
+      else after = node;
+    }
+    if (before) return [rangeOf(before, before.data.trimEnd().search(/\S+$/), before.data.trimEnd().length)];
+    return after ? [rangeOf(after, 0, after.data.length - after.data.trimStart().length + after.data.trimStart().match(/^\S+/)[0].length)] : [];
+  }
+  // How a mark's lines were (or would be), for its box.
+  const lookOf = (mark) => {
+    const nodes = shownBy(mark, !mark.on).map((node) => node.cloneNode(true));
+    const items = nodes.some((node) => node.nodeName === 'LI');
+    if (!items) return nodes;
+    const list = document.createElement('ul');
+    list.append(...nodes);
+    return [list];
+  };
+
+  window.maille = {
+    // Starts a proofread of what was selected when writing help's menu opened, or of the
+    // whole message, and gives the app its text. `again`: of the same as last time.
+    // `rewrite`: any other change, for which the app gets the lines and their formatting.
+    // `words`: what the user asked for, shown in the bar meanwhile. `anew`: the message is
+    // written rather than changed, and there is nothing to read.
+    proofread(again, rewrite, words = '', anew = false) {
+      const part = again && fix ? fix.part
+        : aiPinned && editor.contains(aiPinned.commonAncestorContainer) && aiPinned.toString().trim() ? aiPinned.cloneRange() : null;
+      const asks = words && fix?.asks || null;
+      // The bar that asked goes on; the keyboard waits in the message.
+      if (fix?.at === 'ask') restore(); else closeFix();
+      closeMenus();
+      pick(null);
+      if (anew) {
+        fix = { at: 'wait', anew, asks, words, part: null, lines: [], marks: null, stages: [], current: -1, boxes: [], counts: [], buttons: [] };
+        fixTo('wait');
+        post({ t: 'fix', s: session, k: 'new' });
+        return;
+      }
+      const whole = document.createRange();
+      whole.selectNodeContents(editor);
+      if (rewrite) {
+        const lines = readLines(part);
+        fix = { at: 'wait', asks, words, part, lines, pictures: [], marks: null, stages: [], current: -1, boxes: [], counts: [], buttons: [] };
+        fixTo('wait');
+        post({ t: 'fix', s: session, k: 'lines', lines: lines.map(asGiven) });
+        return;
+      }
+      const { text, parts } = readText(part || whole);
+      if (!text.trim()) return;
+      fix = { at: 'wait', part, parts, text, marks: null, stages: [], current: -1, boxes: [], counts: [], buttons: [] };
+      fixTo('wait');
+      post({ t: 'fix', s: session, k: 'text', text });
+    },
+    // The bar with a field for the user's words, and the keyboard in it.
+    askWords(hint, go) {
+      settleFix();
+      closeFix();
+      closeMenus();
+      pick(null);
+      const part = aiPinned && editor.contains(aiPinned.commonAncestorContainer) && aiPinned.toString().trim() ? aiPinned.cloneRange() : null;
+      askFor({ hint, go }, '', part);
+    },
+    // A message written anew (`html`, of plain text): in place of the empty one, or over
+    // the pictures there are.
+    // `note`: what the bar says of it, when it isn't all there.
+    written(html, note = '') {
+      if (fix?.at !== 'wait' || !fix.anew) return;
+      fix.note = note;
+      const news = Array.from(clean(String(html), true).childNodes);
+      const empty = !editor.textContent.trim() && !editor.querySelector('img');
+      if (!empty) news.push(blankLine());
+      const slot = slotAt((anchor) => editor.prepend(anchor), empty ? Array.from(editor.childNodes) : [], news, []);
+      fix.marks = [{ on: false, slots: [slot], touched: new Set(), text: textOf(slot.olds) }];
+      fixLand();
+    },
+    // What to change (`ai::changes::Change`), and the bar's words for each number of
+    // corrections, from none.
+    proofreadDone(changes, counts) {
+      if (fix?.at !== 'wait') return;
+      const { parts } = fix;
+      fix.counts = counts;
+      fix.marks = changes.map((change) => wordMark(parts, change)).filter(Boolean);
+      fixLand();
+    },
+    // The same for any other change (`ai::rewrite::Edit`).
+    rewriteDone(edits, counts) {
+      if (fix?.at !== 'wait') return;
+      fix.counts = counts;
+      // The message is as it was read, or what is to change in it is no longer there.
+      try {
+        if (!fix.lines.every((line) => line.leaves.every(({ node }) => editor.contains(node)))) throw new Error('changed meanwhile');
+        fix.marks = makeEdits(edits);
+      } catch {
+        fix.marks = null;
+        post({ t: 'fix', s: session, k: 'unmade' });
+        return;
+      }
+      fixLand();
+    },
+    // Nothing to change, or what went wrong, with what can be done about it (`[act, label]`).
+    proofreadSays(text, buttons) {
+      if (!fix) return;
+      fix.marks = null;
+      fix.say = String(text);
+      fix.buttons = buttons;
+      fixTo('say');
+      if (!buttons.length) fixTimer = setTimeout(() => closeFix(), 6000);
+    },
+    // Something else is asked of writing help: the changes stay as they are, for Undo.
+    // The keyboard goes to what asks it.
+    proofreadKeep() {
+      settleFix(false);
+      closeFix(false);
+    },
+    // The message can't leave this page before the change in it is answered: the bar says so.
+    proofreadFirst() {
+      if (!fix) return post({ t: 'fix', s: session, k: 'free' });
+      fixMain()?.focus({ preventScroll: true });
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      fixbar.animate([{ scale: 1 }, { scale: 1.05 }, { scale: 1 }], { duration: 260, easing: 'ease-out' });
+    },
+    keys(given) {
+      if (given && typeof given === 'object') keys = given;
+    },
+    tabLeaves(on) {
+      tabLeaves = !!on;
+    },
+    allowImages(on) {
+      allowImages = !!on;
+    },
+    signaturePictures(on) {
+      sigPictures = !!on;
+      document.body.classList.toggle('sigpics', sigPictures);
+    },
+    clearImages() {
+      images.clear();
+    },
+    putImage(id, src) {
+      if (typeof id === 'string' && typeof src === 'string' && DATA_IMG.test(src)) {
+        images.set(id, src);
+      }
+    },
+    // The app found no picture or file in a paste it was handed: paste it as text.
+    pasteFallback() {
+      settleFix();
+      const paste = pending;
+      pending = null;
+      if (!paste) return;
+      restore();
+      pasteContent(paste.html, paste.text);
+    },
+    // A picture pasted or dropped: at the cursor, or where it was dropped (`x`, `y` in the
+    // view) when that is in the message. Put in at its best fit and picked, so it can be
+    // sized at once.
+    insertImage(id, src, x, y, name) {
+      if (!allowImages || typeof id !== 'string' || typeof src !== 'string' || !DATA_IMG.test(src)) return;
+      settleFix();
+      images.set(id, src);
+      const at = typeof x === 'number' && typeof y === 'number' && document.caretRangeFromPoint(x, y);
+      if (at && editor.contains(at.startContainer)) {
+        field = editor;
+        editor.focus();
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(at);
+      } else {
+        restore();
+      }
+      const img = document.createElement('img');
+      img.setAttribute('src', src);
+      img.setAttribute('data-maille-img', id);
+      if (typeof name === 'string' && name) {
+        img.setAttribute('alt', name);
+        names.set(id, name);
+      }
+      document.execCommand('insertHTML', false, img.outerHTML);
+      const put = Array.from(editor.querySelectorAll('img[data-maille-img]')).find((el) => el.getAttribute('data-maille-img') === id);
+      if (put) {
+        const fit = () => { sizeTo(put, widths(put).fit); changed(); pick(put); };
+        if (put.complete) fit(); else put.addEventListener('load', fit, { once: true });
+      }
+      changed();
+      state();
+      keepCaret();
+    },
+    load(id, html, quoted, focus) {
+      closeFix();
+      // A picture picked in the text editor lets go: its frame and bar are the page's own.
+      pick(null);
+      forgetSteps();
+      session = id;
+      saved = null;
+      field = null;
+      bar.classList.remove('open');
+      leavePreview();
+      source.style.display = 'none';
+      editor.style.display = 'block';
+      // The composer keeps a draft's tables; the signature editor only its picture beside
+      // the text (`besideTable`).
+      editor.replaceChildren(clean(html, !sigPictures));
+      blank();
+      readable(editor);
+      // The quote block as it is sent. Its own styles stay out of the page; nothing in it
+      // runs or loads (the Content-Security-Policy).
+      const body = parsed(quoted || '');
+      body.querySelectorAll('script, style, link, meta, title').forEach((el) => el.remove());
+      quote.replaceChildren(...body.childNodes);
+      readable();
+      quote.classList.remove('open');
+      more.style.display = quoted ? 'inline-block' : 'none';
+      window.scrollTo(0, 0);
+      post({ t: 'loaded', s: session, html: written(), text: editor.innerText });
+      // Drawn once the next frame is: only then does the app show the view, so its blank
+      // first frames never flash over the composer.
+      requestAnimationFrame(() => requestAnimationFrame(() => post({ t: 'painted' })));
+      if (focus) {
+        editor.focus();
+        const range = document.createRange();
+        range.setStart(editor, 0);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    },
+    signature(html, name, edited) { showSignature(html, name, edited); },
+    // Settings' Preview: the signature alone, read-only, drawn as the message shows it and
+    // as it is sent (a line that holds only a space included).
+    preview(html) {
+      closeFix();
+      // A picture picked in the text editor lets go: its frame and bar are the page's own.
+      pick(null);
+      forgetSteps();
+      session += 1;
+      saved = null;
+      field = null;
+      bar.classList.remove('open');
+      editor.style.display = 'none';
+      source.style.display = 'none';
+      more.style.display = 'none';
+      quote.classList.remove('open');
+      showSignature(html, '', false);
+      handle.style.display = 'none';
+      sig.contentEditable = 'false';
+      sigbox.classList.add('preview');
+      window.scrollTo(0, 0);
+      requestAnimationFrame(() => requestAnimationFrame(() => post({ t: 'painted' })));
+    },
+    source(id, text) {
+      closeFix();
+      // A picture picked in the text editor lets go: its frame and bar are the page's own.
+      pick(null);
+      forgetSteps();
+      leavePreview();
+      session = id;
+      saved = null;
+      field = null;
+      bar.classList.remove('open');
+      editor.style.display = 'none';
+      more.style.display = 'none';
+      quote.classList.remove('open');
+      handle.style.display = 'none';
+      sigbox.style.display = 'none';
+      source.style.display = 'block';
+      source.textContent = text || '';
+      window.scrollTo(0, 0);
+      requestAnimationFrame(() => requestAnimationFrame(() => post({ t: 'painted' })));
+    },
+    // What was just loaded (the editor's text, or the Preview's signature) comes in with
+    // a short fade and rise: a signature writing help made.
+    reveal() {
+      const shown = editor.style.display === 'none' ? sigbox : editor;
+      shown.classList.remove('reveal');
+      void shown.offsetWidth;
+      shown.classList.add('reveal');
+      shown.addEventListener('animationend', () => shown.classList.remove('reveal'), { once: true });
+    },
+    placeholder(text) { editor.dataset.placeholder = String(text); editor.setAttribute('aria-placeholder', String(text)); },
+    // What a screen reader calls the editable text (the message's, unless set).
+    label(text) { editor.setAttribute('aria-label', String(text)); },
+    theme(vars) {
+      for (const [name, value] of Object.entries(vars)) {
+        if (/^--[a-z]+$/.test(name)) document.documentElement.style.setProperty(name, String(value));
+      }
+      readable();
+      readable(editor);
+    },
+    // Writing help's answer (the app's own HTML, made from plain text and escaped) in
+    // place of the selection it worked on. One step: Undo takes back exactly this.
+    pinSelection() {
+      aiPinned = aiRange ? aiRange.cloneRange() : null;
+      aiPinnedText = aiPinned ? aiPinned.toString() : '';
+    },
+    // Never the whole message in its place: a range the message lost (edited since) is
+    // looked for again as that text, in one piece; not found, nothing changes.
+    replaceSelection(html) {
+      settleFix();
+      let range = aiPinned;
+      if (!range || !editor.contains(range.commonAncestorContainer) || range.toString() !== aiPinnedText) {
+        range = null;
+        const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node && aiPinnedText; node = walker.nextNode()) {
+          const at = node.data.indexOf(aiPinnedText);
+          if (at >= 0) {
+            range = document.createRange();
+            range.setStart(node, at);
+            range.setEnd(node, at + aiPinnedText.length);
+            break;
+          }
+        }
+      }
+      if (!range) return;
+      editor.focus();
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand('insertHTML', false, String(html));
+      aiRange = null;
+      aiPinned = null;
+      aiPinnedText = '';
+      changed();
+      state();
+    },
+    // In place of everything written: only the message, never the signature or the quote
+    // (they are fields of their own). One step, as above.
+    // Pictures with no words yet stay, under what comes in.
+    replaceBody(html) {
+      settleFix();
+      const pictures = editor.textContent.trim() === '' && editor.querySelector('img');
+      editor.focus();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      if (pictures) range.collapse(true);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      // The line after it is what the browser joins to a picture, not the last words.
+      const after = pictures ? '<div><br></div>' : '';
+      document.execCommand('insertHTML', false, String(html) + after);
+      aiRange = null;
+      changed();
+      state();
+    },
+    // A template (the composer's Templates), through the paste filter: where the message's
+    // cursor was (a selection is replaced), at its end when it never had one, or in place
+    // of a message with nothing written. Never into the signature or the quote; one step.
+    insertTemplate(html) {
+      settleFix();
+      const empty = editor.textContent.trim() === '' && !editor.querySelector('img');
+      editor.focus();
+      const selection = window.getSelection();
+      const range = document.createRange();
+      if (empty) {
+        range.selectNodeContents(editor);
+      } else if (saved && editor.contains(saved.startContainer)) {
+        range.setStart(saved.startContainer, saved.startOffset);
+        range.setEnd(saved.endContainer, saved.endOffset);
+      } else {
+        range.selectNodeContents(editor);
+        range.collapse(false);
+      }
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const box = document.createElement('div');
+      box.appendChild(clean(String(html), true));
+      // After text on the cursor's line, the template starts a line of its own.
+      let block = range.startContainer;
+      while (block !== editor && !(block.nodeType === 1 && /^(DIV|P|LI|BLOCKQUOTE|H[1-6])$/.test(block.tagName))) {
+        block = block.parentNode;
+      }
+      const before = document.createRange();
+      before.setStart(block, 0);
+      before.setEnd(range.startContainer, range.startOffset);
+      // The editor joins what it puts in to the cursor's line: an empty line first, so a
+      // template put in after text starts a line of its own.
+      const lead = !empty && before.toString().trim() !== '' ? '<div><br></div>' : '';
+      document.execCommand('insertHTML', false, lead + box.innerHTML);
+      readable(editor);
+      aiRange = null;
+      changed();
+      state();
+    },
+    // The clipboard's text, from the app, pasted without any formatting (⇧⌘V, ⌥⇧⌘V).
+    insertPlain(text) {
+      settleFix();
+      restore();
+      insertText(text);
+      changed();
+      state();
+    },
+    exec(command) {
+      settleFix();
+      if (command === 'link') return openLink();
+      // A menu under the toolbar ("menu:font:120": which, and the button's left edge;
+      // "menu:font:120:keys" opened by a key, the keys in it).
+      if (command.startsWith('menu:')) {
+        const [, name, x, keys] = command.split(':');
+        return toggleMenu(name, Number(x) || 0, keys === 'keys');
+      }
+      closeMenus();
+      if (command === 'undo' || command === 'redo') {
+        restore();
+        if (!undoStep(command === 'redo')) document.execCommand(command);
+        fixUndone();
+        edited();
+        state();
+        return;
+      }
+      // A signature takes inline formatting only: lists and quotes are the message's.
+      if (target() === sig && !['bold', 'italic', 'underline', 'strikeThrough', 'removeFormat'].includes(command)) return;
+      if (command === 'blockquote') {
+        restore();
+        const inQuote = window.getSelection().anchorNode?.parentElement?.closest('blockquote:not([style]), blockquote[style*="border-left"]');
+        document.execCommand('formatBlock', false, inQuote ? 'div' : 'blockquote');
+      } else if (command === 'removeFormat') {
+        restore();
+        clearFormat();
+      } else if (COMMANDS.has(command)) {
+        restore();
+        document.execCommand(command, false, null);
+      }
+      fixTyped();
+      edited();
+      state();
+    },
+    focus() {
+      if (source.style.display === 'block') source.focus();
+      else if (fix?.at === 'ask') fixMain().focus({ preventScroll: true });
+      else restore();
+    },
+  };
+
+  editor.addEventListener('input', () => { changed(); state(); fixTyped(); });
+  // Return where a line wraps leaves the line above ending in the space it wrapped at, which
+  // WebKit makes a no-break space to keep it. Too wide for the line, a Mac's WebKit wraps
+  // that space onto a line of its own: a blank line before the text moved down. A plain
+  // space there hangs past the line's end instead, as it did before Return.
+  function unhang(event) {
+    if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return;
+    const selection = window.getSelection();
+    if (!selection.rangeCount) return;
+    const caret = selection.getRangeAt(0);
+    const walker = document.createTreeWalker(event.currentTarget, NodeFilter.SHOW_TEXT);
+    let last = null;
+    for (let node = walker.nextNode(); node && caret.comparePoint(node, 0) < 0; node = walker.nextNode()) last = node;
+    if (last && /[^\s\u00a0]\u00a0$/.test(last.data)) last.replaceData(last.length - 1, 1, ' ');
+  }
+  for (const field of [editor, sig, quote]) field.addEventListener('input', unhang);
+  editor.addEventListener('focus', () => post({ t: 'focus', s: session }));
+  // The signature, edited for this message: the app's own shortcuts work while typing in
+  // it, as in the message.
+  sig.addEventListener('focus', () => post({ t: 'focus', s: session }));
+  const appKey = (event) => {
+    for (const key of ['send', 'later', 'save', 'attach', 'cc', 'discard', 'full', 'ai']) {
+      if (is(event, key)) { event.preventDefault(); post({ t: 'key', k: key }); return true; }
+    }
+    if (event.key === 'Escape') { event.preventDefault(); post({ t: 'key', k: 'esc' }); return true; }
+    return false;
+  };
+  // Shift-Return breaks the line inside its paragraph, as in Gmail and the other systems'
+  // web views. A Mac's WebKit reads it as Return (AppKit's insertNewline:) and starts a
+  // new paragraph, so the page breaks the line itself. Not while typing is being composed
+  // (an input method's Return is its own).
+  const lineBreak = (event) => {
+    if (event.key !== 'Enter' || !event.shiftKey || event.metaKey || event.ctrlKey
+      || event.altKey || event.isComposing) return false;
+    event.preventDefault();
+    document.execCommand('insertLineBreak');
+    return true;
+  };
+  sig.addEventListener('keydown', (event) => {
+    if (appKey(event) || lineBreak(event)) return;
+    for (const command of ['bold', 'italic', 'underline', 'link']) {
+      if (is(event, command)) { event.preventDefault(); field = sig; window.maille.exec(command); return; }
+    }
+  });
+  // The quoted message, edited and formatted in place: parts of it, or all of it, can go.
+  quote.addEventListener('focus', () => post({ t: 'focus', s: session }));
+  quote.addEventListener('keydown', (event) => {
+    if (appKey(event) || lineBreak(event)) return;
+    for (const command of ['bold', 'italic', 'underline', 'link']) {
+      if (is(event, command)) { event.preventDefault(); field = quote; window.maille.exec(command); return; }
+    }
+  });
+  quote.addEventListener('paste', pasteText);
+  quote.addEventListener('input', () => { quoteChanged(); state(); });
+  // What is selected in the message (never the signature or the quote), for writing help:
+  // told to the app a moment after it settles, and kept as the range an answer replaces.
+  let aiRange = null;
+  // The selection as it was when writing help's menu opened (`pinSelection`): what an
+  // answer replaces, whatever the selection did since (menus and the card take the focus).
+  let aiPinned = null;
+  let aiPinnedText = '';
+  let aiSent = '';
+  let aiTimer = null;
+  function reportSelection() {
+    const selection = window.getSelection();
+    const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+    const inside = range && !range.collapsed && editor.contains(range.commonAncestorContainer);
+    // A click on the app's own menu takes the focus but leaves the range: kept until the
+    // selection moves somewhere else in the page.
+    if (inside) aiRange = range.cloneRange();
+    else if (range && [editor, sig, quote].some((f) => f.contains(range.commonAncestorContainer))) aiRange = null;
+    // A line for each line, as the model gets the whole message. The end of the last block
+    // is no line of its own.
+    const text = aiRange ? readText(aiRange).text.replace(/\n+$/, '') : '';
+    if (text !== aiSent) {
+      aiSent = text;
+      post({ t: 'sel', s: session, text });
+    }
+  }
+  document.addEventListener('selectionchange', () => {
+    showPop();
+    showCaret();
+    const selection = window.getSelection();
+    const at = selection.rangeCount && selection.anchorNode;
+    const into = at && [editor, sig, quote].find((f) => f.contains(at));
+    if (into) {
+      field = into;
+      saved = selection.getRangeAt(0).cloneRange();
+      state();
+    }
+    clearTimeout(aiTimer);
+    aiTimer = setTimeout(reportSelection, 150);
+  });
+  more.addEventListener('click', () => quote.classList.toggle('open'));
+  // Over a button the app shows the pointing hand, over a picture's corner the resize
+  // arrows, and while a picture is moved the closed hand: on the Mac the app's window sets the cursor over this view too, so the page's
+  // own `cursor` would not stay.
+  let pointing = '';
+  const point = (kind) => {
+    if (kind !== pointing) { pointing = kind; post({ t: 'pointer', on: kind === 'hand', r: kind === 'hand' ? '' : kind }); }
+  };
+  document.addEventListener('pointerover', (event) => {
+    // A picture being moved keeps the closed hand wherever it goes.
+    if (press && press.moving) return;
+    const corner = event.target.closest('#imgframe i');
+    point(corner ? (corner.matches('.nw, .se') ? 'nwse' : 'nesw') : event.target.closest('button') ? 'hand' : '');
+  });
+  document.documentElement.addEventListener('pointerleave', () => point(''));
+
+  editor.addEventListener('input', keepCaret);
+  // Black, white and grey text in a message's paste loses that colour: it came with the page
+  // it was copied from, and would be sent as it is, white on the reader's white page. On a
+  // background it stays, and inside a colour, or the text would take that one. So does one
+  // picked here, copied or cut from the message itself (`copiedHere`).
+  const plainInk = (box) => {
+    const walk = (from, taken) => {
+      for (const el of from.children) {
+        const own = el.style.color || el.getAttribute('color');
+        const ink = getComputedStyle(el);
+        const [, , , alpha = 1] = parseRgb(ink.backgroundColor);
+        if (alpha) {
+          if (taken && !own) el.style.color = taken;
+          continue;
+        }
+        if (own) {
+          if (!/^rgb/.test(ink.color) || !grey(parseRgb(ink.color).slice(0, 3))) continue;
+          el.style.removeProperty('color');
+          el.removeAttribute('color');
+        }
+        walk(el, own || taken);
+      }
+    };
+    document.body.appendChild(box); // For its computed colours.
+    walk(box, '');
+    box.remove();
+  };
+  // Puts in HTML from elsewhere, cleaned. Browsers copy the page's white along with the
+  // text: it is left behind, or the text would sit in a white box on the dark theme. A
+  // colour that barely shows here (black on the dark theme) is drawn in one that does. A
+  // table at the end gets an empty line after it, or the cursor could not leave its last cell.
+  const insertForeign = (html) => {
+    const box = document.createElement('div');
+    box.appendChild(clean(html, false, !sigPictures));
+    for (const el of box.querySelectorAll('[style]')) {
+      if (/^(white|rgb\(255, 255, 255\))$/.test(el.style.backgroundColor)) el.style.removeProperty('background-color');
+    }
+    if (!sigPictures && !(copiedHere && html.includes(copiedHere))) plainInk(box);
+    for (const el of box.querySelectorAll('[style=""]')) el.removeAttribute('style');
+    const table = Array.from(box.querySelectorAll('table')).pop();
+    if (table) {
+      const rest = document.createRange();
+      rest.selectNodeContents(box);
+      rest.setStartAfter(table);
+      if (!rest.toString().trim()) box.insertAdjacentHTML('beforeend', '<div><br></div>');
+    }
+    document.execCommand('insertHTML', false, box.innerHTML);
+    readable(editor);
+  };
+  // Pastes the clipboard's HTML (cleaned) or, without it, its text.
+  const pasteContent = (html, text) => {
+    if (html) {
+      insertForeign(html);
+    } else {
+      insertText(text || '');
+    }
+  };
+  // Whether HTML shows any text (not just an <img>, styles or comments).
+  const htmlHasText = (html) => {
+    const body = parsed(html);
+    for (const node of body.querySelectorAll('style, script, title')) node.remove();
+    return body.textContent.replace(/ /g, ' ').trim() !== '';
+  };
+  const LONE_URL = /^(https?:\/\/|file:|data:)\S*$/i;
+  // A paste the app handed back (pasteFallback) when it found no picture or file.
+  let pending = null;
+  editor.addEventListener('paste', (event) => {
+    event.preventDefault();
+    const data = event.clipboardData;
+    const html = (data && data.getData('text/html')) || '';
+    const text = (data && data.getData('text/plain')) || '';
+    // The app takes a paste with pictures or files, by the rule paste_media.rs's
+    // is_text_paste follows too: Word, Excel and iWork put a picture of the selection
+    // beside its HTML or text, so a file item alone is not enough. It is a picture or file
+    // paste when there are copied file URLs, or when there is no HTML with visible text and
+    // no plain text other than a lone URL (browsers' "Copy Image" adds the address).
+    const hasFile = allowImages && data && (
+      (data.files && data.files.length > 0) ||
+      Array.from(data.items || []).some((item) => item.kind === 'file')
+    );
+    const fileUrls = (data && data.getData('text/uri-list')) || '';
+    const copiedFiles = fileUrls.split(/\r?\n/).some((line) => /^file:/i.test(line.trim()));
+    const isText = (html && htmlHasText(html)) || (text.trim() !== '' && !LONE_URL.test(text.trim()));
+    if (hasFile && (copiedFiles || !isText)) {
+      pending = { html, text };
+      post({ t: 'paste', s: session });
+      return;
+    }
+    pending = null;
+    pasteContent(html, text);
+  });
+  // Dropped text or markup from elsewhere goes through the same filter as a paste; what is
+  // dragged within the message moves as the editor moves it.
+  let dragging = false;
+  editor.addEventListener('dragstart', (event) => {
+    // A picture moves by the page's own drag (above).
+    if (event.target.tagName === 'IMG') { event.preventDefault(); return; }
+    dragging = true;
+  });
+  editor.addEventListener('dragend', () => { dragging = false; });
+  editor.addEventListener('drop', (event) => {
+    const html = !dragging && event.dataTransfer && event.dataTransfer.getData('text/html');
+    if (html) {
+      event.preventDefault();
+      insertForeign(html);
+    }
+  });
+
+  editor.addEventListener('keydown', (event) => {
+    const mod = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    const run = (command) => { event.preventDefault(); window.maille.exec(command); };
+    // Paste without formatting: ⇧⌘V, as on the web, and ⌥⇧⌘V, the Mac's Paste and Match
+    // Style, unless Settings › Shortcuts says otherwise. The page cannot read the clipboard
+    // by itself, so it asks the app for the text.
+    if (is(event, 'plain')) {
+      event.preventDefault();
+      post({ t: 'key', k: 'plain' });
+    }
+    // The app's own shortcuts, while typing here.
+    else if (is(event, 'send')) { event.preventDefault(); post({ t: 'key', k: 'send' }); }
+    else if (is(event, 'later')) { event.preventDefault(); post({ t: 'key', k: 'later' }); }
+    else if (is(event, 'save')) { event.preventDefault(); post({ t: 'key', k: 'save' }); }
+    else if (is(event, 'attach')) { event.preventDefault(); post({ t: 'key', k: 'attach' }); }
+    else if (is(event, 'cc')) { event.preventDefault(); post({ t: 'key', k: 'cc' }); }
+    else if (is(event, 'discard')) { event.preventDefault(); post({ t: 'key', k: 'discard' }); }
+    else if (is(event, 'full')) { event.preventDefault(); post({ t: 'key', k: 'full' }); }
+    else if (is(event, 'ai')) { event.preventDefault(); post({ t: 'key', k: 'ai' }); }
+    else if (is(event, 'bold')) run('bold');
+    else if (is(event, 'italic')) run('italic');
+    else if (is(event, 'underline')) run('underline');
+    else if (is(event, 'link')) run('link');
+    else if (mod && event.shiftKey && pressed(event) === 'x') run('strikeThrough');
+    // By the key's place, as `is` reads keys: with Shift, ⇧7 types "&" on most layouts.
+    else if (mod && event.shiftKey && pressed(event) === '7') run('insertOrderedList');
+    else if (mod && event.shiftKey && pressed(event) === '8') run('insertUnorderedList');
+    else if (lineBreak(event)) return;
+    else if (mod && (key === 'z' || (!MAC && key === 'y'))) {
+      // Off the Mac, Ctrl+Y redoes too.
+      const redo = event.shiftKey || key === 'y';
+      event.preventDefault();
+      if (!undoStep(redo)) document.execCommand(redo ? 'redo' : 'undo');
+      fixUndone();
+      changed();
+      state();
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      // In a list Tab nests the item and Shift-Tab takes a nested one back out. Anywhere
+      // else (a top-level item too) Shift-Tab goes back to the Subject field.
+      const list = document.queryCommandState('insertUnorderedList') || document.queryCommandState('insertOrderedList');
+      const at = window.getSelection().anchorNode;
+      // WebKit nests a list in its parent list (or in an item): either way, a list in a list.
+      const inner = at && (at.nodeType === 1 ? at : at.parentElement)?.closest('ul, ol');
+      const nested = !!inner?.parentElement?.closest('ul, ol');
+      if (list && (!event.shiftKey || nested)) {
+        document.execCommand(event.shiftKey ? 'outdent' : 'indent');
+        changed();
+      } else if (event.shiftKey) {
+        post({ t: 'key', k: 'up' });
+      } else if (tabLeaves) {
+        post({ t: 'key', k: 'down' });
+      } else {
+        document.execCommand('insertText', false, '\t');
+      }
+    } else if (event.key === 'Backspace' && !mod && !event.altKey && onEmptyFirstLine()) {
+      // The line after takes its place instead, or with none the editor is empty: one
+      // step Undo takes back.
+      event.preventDefault();
+      if (editor.firstChild.nextSibling) {
+        document.execCommand('forwardDelete');
+      } else {
+        const all = document.createRange();
+        all.selectNodeContents(editor);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(all);
+        document.execCommand('delete');
+        // WebKit may keep a line break to hold the empty line open: nothing is written.
+        if (!editor.textContent.length && !editor.querySelector('img')) editor.replaceChildren();
+      }
+      changed();
+      state();
+    } else if (event.key === 'ArrowUp' && !mod && !event.shiftKey && atStart()) {
+      event.preventDefault();
+      post({ t: 'key', k: 'up' });
+    } else if (!event.ctrlKey && (BACK.includes(event.key) || ON.includes(event.key))
+        && (event.shiftKey || window.getSelection().isCollapsed)
+        && atEdge(ON.includes(event.key))) {
+      // Nowhere to go: kept here, so it is not handed back.
+      event.preventDefault();
+    } else if (!event.ctrlKey && event.key in SCROLL) {
+      // On a Mac these scroll; the page does it, so they are never handed back either.
+      event.preventDefault();
+      const page = document.scrollingElement;
+      const by = SCROLL[event.key];
+      if (Math.abs(by) === Infinity) page.scrollTo({ top: by > 0 ? page.scrollHeight : 0 });
+      else page.scrollBy({ top: by * window.innerHeight });
+    } else if (event.key === 'Escape' && (menuOpen || popLink || picked)) {
+      event.preventDefault();
+      pick(null);
+      closeMenus();
+      pop.classList.remove('open');
+      popLink = null;
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      post({ t: 'key', k: 'esc' });
+    }
+  });
+
+  url.addEventListener('keydown', (event) => {
+    const end = url.value.length;
+    const back = BACK.includes(event.key) || event.key === 'Home' || event.key === 'PageUp';
+    const on = ON.includes(event.key) || event.key === 'End' || event.key === 'PageDown';
+    if (!event.ctrlKey && back && url.selectionStart === 0 && (event.shiftKey || url.selectionEnd === 0)) event.preventDefault();
+    else if (!event.ctrlKey && on && url.selectionEnd === end && (event.shiftKey || url.selectionStart === end)) event.preventDefault();
+    else if (event.key === 'Enter') { event.preventDefault(); closeLink(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); closeLink(false); }
+  });
+  url.addEventListener('blur', () => { if (bar.classList.contains('open')) { bar.classList.remove('open'); linking = null; } showPop(); });
+
+  post({ t: 'ready' });
+})();
+</script>
+</body>
+</html>

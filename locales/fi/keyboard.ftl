@@ -1,0 +1,75 @@
+# The shortcuts sheet (?): its tabs, and what each row's keys do.
+keyboard-tab-move = Liiku
+keyboard-tab-triage = Lajittele
+keyboard-tab-write = Kirjoita
+keyboard-tab-compose = Viesti
+keyboard-tab-window = Ikkuna
+keyboard-next-thread = Seuraava / edellinen keskustelu
+keyboard-sidebar = Siirry sivupalkkiin
+keyboard-first-thread = Ensimmäinen / viimeinen keskustelu
+keyboard-pick-thread = Valitse avoin keskustelu
+keyboard-pick-more = Valitse lisää keskusteluja
+keyboard-open-window = Avaa omaan ikkunaan
+keyboard-page = Sivu alas / ylös
+keyboard-go-to = Siirry postilaatikkoon
+keyboard-switch-account = Vaihda tiliä
+keyboard-back-forward = Takaisin / eteenpäin
+keyboard-mark-done = Merkitse valmiiksi
+keyboard-snooze = Torkuta
+keyboard-move-to = Siirrä kansioon / lisää tunniste
+keyboard-star = Tähti / merkitse lukemattomaksi
+keyboard-trash-spam = Siirrä roskakoriin / ilmoita roskapostiksi
+keyboard-undo = Kumoa
+keyboard-select-all = Valitse kaikki
+keyboard-search = Haku / komentopaletti
+keyboard-original = Alkuperäinen muotoilu tai lukunäkymä
+keyboard-more-actions = Lisää toimintoja
+keyboard-new-message = Uusi viesti
+keyboard-reply = Vastaa / vastaa kaikille
+keyboard-forward = Välitä
+keyboard-undo-send = Kumoa lähetys
+keyboard-send-scheduled = Lähetä ajastettu viesti nyt
+keyboard-unread-only = Vain lukemattomat / kaikki
+keyboard-sidebar-order = Siirrä sivupalkin riviä ylös / alas
+keyboard-sidebar-nest = Sijoita tunniste yllä olevan alle / ota se pois
+keyboard-reader-tab = Keskustelun linkit ja painikkeet
+keyboard-send = Lähetä
+keyboard-send-later = Lähetä myöhemmin
+keyboard-save-draft = Tallenna luonnos
+keyboard-attach = Liitä tiedostoja
+keyboard-discard = Hylkää luonnos
+keyboard-next-field = Seuraava / edellinen kenttä
+keyboard-full-compose = Viestieditori omaan ikkunaan tai takaisin
+keyboard-format = Lihavointi, kursivointi, alleviivaus
+keyboard-link = Lisää linkki
+keyboard-paste-plain = Liitä ilman muotoilua
+keyboard-toggle-sidebar = Näytä tai piilota sivupalkki
+keyboard-toggle-list = Näytä tai piilota viestilista
+keyboard-reload = Tarkista uudet viestit
+keyboard-theme = Vaalea tai tumma
+keyboard-print = Tulosta keskustelu / viesti
+keyboard-zoom = Viestien tekstin koko (lisää { $os ->
+        [macos] ⌥
+       *[other] Alt
+    }, niin kaikki zoomataan)
+keyboard-full-view = Lue koko näkymässä / takaisin listaan
+keyboard-settings = Asetukset / nämä pikanäppäimet
+keyboard-close = Sulje ikkuna / lopeta
+keyboard-minimise = Pienennä / kätke Maille
+# Between keys: "G then I".
+keyboard-then = sitten
+# An action with no key set.
+keyboard-no-key = ei näppäintä
+keyboard-right-click = Oikea painike
+keyboard-key-ctrl = Ctrl
+keyboard-key-shift = Vaihto
+keyboard-key-enter = Enter
+keyboard-key-backspace = Backspace
+keyboard-key-delete = Del
+keyboard-key-insert = Ins
+keyboard-key-home = Home
+keyboard-key-end = End
+keyboard-key-page-up = PgUp
+keyboard-key-page-down = PgDn
+keyboard-key-space = Välilyönti
+keyboard-key-escape = Esc

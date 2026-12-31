@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#50d5ff"/><stop offset=".65" stop-color="#077cf0"/><stop offset="1" stop-color="#0049bc"/>
+    </linearGradient>
+    <linearGradient id="flap" x1=".8" y1="0" x2=".3" y2="1">
+      <stop stop-color="#00cfff"/><stop offset=".52" stop-color="#0096f3"/><stop offset="1" stop-color="#0065db"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".9" y2=".75">
+      <stop stop-color="#048bfd"/><stop offset="1" stop-color="#0349b8"/>
+    </linearGradient>
+    <linearGradient id="tile" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#147dfa"/><stop offset=".5" stop-color="#0756ca"/><stop offset="1" stop-color="#003395"/>
+    </linearGradient>
+    <filter id="depth" x="-30%" y="-30%" width="170%" height="170%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <clipPath id="page"><rect x="130" y="43" width="334" height="344" rx="30"/></clipPath>
+  </defs>
+  <path fill="#062c80" d="M96 216 289 83q9-7 19 0l188 133v214q0 35-35 35H131q-35 0-35-35Z"/>
+  <g clip-path="url(#page)">
+    <path fill="url(#paper)" d="M130 43h334v344H130z"/>
+    <path fill="#0099ef" d="M130 43h163v110H130z"/>
+    <path fill="#0b76dc" d="M130 153h252v116H130z"/>
+    <path fill="#0050bd" d="M130 153h163v116H130z"/>
+    <path fill="#35bfff" d="M382 153h82v116h-82z"/>
+    <path fill="#003799" d="M130 269h334v118H130z"/>
+  </g>
+  <path fill="url(#flap)" d="m96 433 400-217v214q0 35-35 35H131q-35 0-35-32Z"/>
+  <path fill="#002f8c" opacity=".23" d="m96 216 389 239q-8 10-24 10H131q-35 0-35-35Z"/>
+  <path fill="url(#fold)" d="m96 216 388 242q-8 7-23 7H131q-35 0-35-35Z"/>
+  <rect x="49" y="154" width="236" height="244" rx="30" fill="#001344" opacity=".48" filter="url(#depth)"/>
+  <rect x="16" y="136" width="252" height="252" rx="32" fill="url(#tile)"/>
+  <path fill="white" d="M63 334V190h40l39 90 39-90h40v144h-31v-99l-38 88h-21l-37-88v99Z"/>
+</svg>

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Maille's AppStream entry: what software centers (GNOME Software, Discover) show.
+     Installed to share/metainfo by the .deb and the tarball. -->
+<component type="desktop-application">
+  <id>io.github.murathalacoglu_eng.maille</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Maille</name>
+  <summary>A calm, fast email client</summary>
+  <developer id="me.maille">
+    <name>Maille</name>
+  </developer>
+  <description>
+    <p>
+      A native email client written in Rust and drawn on the GPU with GPUI. Every action
+      is one key, your mail stays on your computer, and there is nothing in it you did not
+      ask for.
+    </p>
+    <ul>
+      <li>Gmail, Microsoft and any IMAP account, in one place</li>
+      <li>Split inbox, snooze and reminders</li>
+      <li>One key for everything, and any of them can be changed</li>
+      <li>Mail kept on your computer in an encrypted store, readable offline</li>
+      <li>Light and dark, with emails darkened to match</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.murathalacoglu_eng.maille.desktop</launchable>
+  <!-- Window screenshots on Fedora (GNOME), on the sample data (MAILLE_DEMO=1), served by
+       the website from public/flathub. -->
+  <icon type="stock">io.github.murathalacoglu_eng.maille</icon>
+  <url type="homepage">https://github.com/murathalacoglu-eng/maille</url>
+  <url type="vcs-browser">https://github.com/murathalacoglu-eng/maille</url>
+  <categories>
+    <category>Network</category>
+    <category>Email</category>
+  </categories>
+  <keywords>
+    <keyword>mail</keyword>
+    <keyword>email</keyword>
+    <keyword>gmail</keyword>
+    <keyword>outlook</keyword>
+    <keyword>imap</keyword>
+  </keywords>
+  <provides>
+    <binary>maille</binary>
+    <mediatype>x-scheme-handler/mailto</mediatype>
+    <mediatype>x-scheme-handler/maille</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+</component>

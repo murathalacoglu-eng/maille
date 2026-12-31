@@ -1,0 +1,43 @@
+{
+  "manifest_version": "0.3",
+  "name": "maille",
+  "display_name": "Maille",
+  "version": "@VERSION@",
+  "description": "Search, read, triage and draft your email in Maille.",
+  "long_description": "Connects Claude to Maille, the email app on this computer. Maille serves the tools and keeps your sign-ins: in Maille › Settings › Assistants you choose what each account allows (read, triage, drafts or send), and every message is shown to you in Maille before it is sent. Maille must be installed and running (it starts in the background when needed).",
+  "author": { "name": "Maille", "url": "https://github.com/murathalacoglu-eng/maille" },
+  "homepage": "https://github.com/murathalacoglu-eng/maille",
+  "repository": { "type": "git", "url": "https://github.com/murathalacoglu-eng/maille" },
+  "license": "GPL-3.0-or-later",
+  "icon": "icon.png",
+  "keywords": ["email", "mail", "gmail", "outlook", "imap"],
+  "privacy_policies": ["https://github.com/murathalacoglu-eng/maille/blob/main/docs/privacy.md"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/maille-mcp",
+    "mcp_config": {
+      "command": "${__dirname}/server/maille-mcp",
+      "args": [],
+      "env": {}
+    }
+  },
+  "tools": [
+    { "name": "list_accounts", "description": "The accounts assistants may use, and what each allows." },
+    { "name": "list_mailboxes", "description": "An account's mailboxes, labels and folders." },
+    { "name": "list_threads", "description": "A page of a mailbox's threads." },
+    { "name": "search_threads", "description": "Searches mail with Gmail-style operators." },
+    { "name": "read_thread", "description": "A thread's messages as plain text." },
+    { "name": "get_open", "description": "The email the user has open in Maille, and the ones picked in the list." },
+    { "name": "list_attachments", "description": "The files attached to a thread." },
+    { "name": "get_attachment", "description": "An attachment's content." },
+    { "name": "change_threads", "description": "Archives, trashes, stars or marks threads read." },
+    { "name": "label_threads", "description": "Adds or removes one of an account's existing labels." },
+    { "name": "create_draft", "description": "Writes a draft (new, reply or forward), with files from mail or small text files." },
+    { "name": "update_draft", "description": "Changes a draft the assistant wrote, and its files." },
+    { "name": "delete_draft", "description": "Deletes a draft the assistant wrote." },
+    { "name": "send_draft", "description": "Asks the user, in Maille, to send a draft." }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"]
+  }
+}

@@ -1,0 +1,75 @@
+# The shortcuts sheet (?): its tabs, and what each row's keys do.
+keyboard-tab-move = Flyt
+keyboard-tab-triage = Sortering
+keyboard-tab-write = Skriv
+keyboard-tab-compose = Ny besked
+keyboard-tab-window = Vindue
+keyboard-next-thread = Næste / forrige samtale
+keyboard-sidebar = Gå til indholdsoversigten
+keyboard-first-thread = Første / sidste samtale
+keyboard-pick-thread = Vælg den åbne samtale
+keyboard-pick-more = Vælg flere samtaler
+keyboard-open-window = Åbn i sit eget vindue
+keyboard-page = Side ned / op
+keyboard-go-to = Gå til en postkasse
+keyboard-switch-account = Skift konto
+keyboard-back-forward = Tilbage / frem
+keyboard-mark-done = Marker som færdig
+keyboard-snooze = Udsæt
+keyboard-move-to = Flyt til en mappe / tilføj en etiket
+keyboard-star = Stjernemarker / marker som ulæst
+keyboard-trash-spam = Flyt til papirkurv / rapportér spam
+keyboard-undo = Fortryd
+keyboard-select-all = Vælg alle
+keyboard-search = Søg / kommandopalet
+keyboard-original = Original formatering eller læsevisning
+keyboard-more-actions = Flere handlinger
+keyboard-new-message = Ny besked
+keyboard-reply = Svar / svar alle
+keyboard-forward = Videresend
+keyboard-undo-send = Fortryd afsendelse
+keyboard-send-scheduled = Send en planlagt besked nu
+keyboard-unread-only = Kun ulæste / alle
+keyboard-sidebar-order = Flyt en række i indholdsoversigten op / ned
+keyboard-sidebar-nest = Placer en etiket under den ovenover / tag den ud
+keyboard-reader-tab = Links og knapper i samtalen
+keyboard-send = Send
+keyboard-send-later = Send senere
+keyboard-save-draft = Gem kladde
+keyboard-attach = Vedhæft filer
+keyboard-discard = Kassér kladde
+keyboard-next-field = Næste / forrige felt
+keyboard-full-compose = Skriv i eget vindue eller tilbage
+keyboard-format = Fed, kursiv, understreget
+keyboard-link = Tilføj et link
+keyboard-paste-plain = Indsæt uden formatering
+keyboard-toggle-sidebar = Vis eller skjul indholdsoversigten
+keyboard-toggle-list = Vis eller skjul beskedlisten
+keyboard-reload = Tjek for ny mail
+keyboard-theme = Lys eller mørk
+keyboard-print = Udskriv samtalen / beskeden
+keyboard-zoom = Tekststørrelse i mails (tilføj { $os ->
+        [macos] ⌥
+       *[other] Alt
+    } for at zoome alt)
+keyboard-full-view = Læs i fuld visning / tilbage til listen
+keyboard-settings = Indstillinger / disse genveje
+keyboard-close = Luk vinduet / afslut
+keyboard-minimise = Minimer / skjul Maille
+# Between keys: "G then I".
+keyboard-then = derefter
+# An action with no key set.
+keyboard-no-key = ingen tast
+keyboard-right-click = Højreklik
+keyboard-key-ctrl = Ctrl
+keyboard-key-shift = Skift
+keyboard-key-enter = Enter
+keyboard-key-backspace = Backspace
+keyboard-key-delete = Del
+keyboard-key-insert = Ins
+keyboard-key-home = Home
+keyboard-key-end = End
+keyboard-key-page-up = PgUp
+keyboard-key-page-down = PgDn
+keyboard-key-space = Mellemrum
+keyboard-key-escape = Esc

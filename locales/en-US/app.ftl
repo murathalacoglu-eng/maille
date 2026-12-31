@@ -1,0 +1,330 @@
+# The main window: its mailboxes, the screens shown while signed out or loading, and the
+# sheets that ask before something permanent.
+
+# The button beside Dismiss on a Send later notice: opens Scheduled.
+app-notice-view = View
+app-cancel = Cancel
+app-settings-window = Settings
+
+## Where Maille keeps sign-ins and mail on this computer.
+
+app-keychain-refused = Maille could not read your sign-in from { -secrets }. Nothing was deleted and you are still signed in. Try again, and allow access if { $os ->
+        [linux] your desktop
+       *[other] { -os }
+    } asks.
+app-keychain-waiting = { $os ->
+        [linux] Your desktop
+       *[other] { -os }
+    } may be asking for your password or for permission, perhaps behind another window. Maille carries on as soon as it has an answer.
+app-store-unavailable = Maille could not open what it keeps on this { -device }. Nothing was deleted. Allow { $os ->
+        [macos] Keychain
+        [windows] Credential Manager
+       *[linux] keyring
+    } access and reopen Maille.
+app-keyring-unavailable = Maille can’t keep or read your sign-in: the keyring didn’t start. Install or start one that offers the Secret Service, such as GNOME Keyring, KWallet or KeePassXC, then try again.
+
+## Mailbox names, as titles.
+
+app-view-all-inboxes = All inboxes
+app-view-inbox = Inbox
+app-view-primary = People
+app-view-updates = Notifications
+app-view-promotions = Newsletters
+app-view-social = Social
+# The inbox categories' second part in their Important & Other style: the inbox's mail outside Important.
+app-view-other = Other
+app-view-starred = Starred
+app-view-snoozed = Snoozed
+app-view-reminders = Reminders
+# Gatekeeper is the feature's name, the same in every language: mail from people the user
+# does not know waits there for an answer.
+app-view-screener = Gatekeeper
+app-view-scheduled = Scheduled
+app-view-files = Files
+app-view-drafts = Drafts
+app-view-sent = Sent
+app-view-done = Done
+app-view-all-mail = All Mail
+# A shared mailbox's archive folder.
+app-view-archive = Archive
+app-view-important = Important
+app-view-spam = Spam
+app-view-trash = Trash
+app-view-search = Search
+# A label whose name is not known yet.
+app-view-label = Label
+# The label Maille keeps the blocked senders' mail under. On the server it stays "Blocked".
+app-view-blocked = Blocked
+
+## Search fields.
+
+app-search-placeholder = Search mail
+app-finder-placeholder = Search mail, people and subjects
+app-palette-placeholder = Type a command, a mailbox or words to search
+app-label-name = Label name
+
+## Notices.
+
+app-list-changed = The list changed meanwhile, so nothing was done.
+# { $whose } is the account’s address.
+app-other-sign-in-expired = The sign-in for { $whose } expired. Switch to it to connect again.
+app-another-sign-in-expired = The sign-in for another account expired. Switch to it to connect again.
+# Windows: a portable copy on a drive with no access lists (FAT, exFAT), shown once.
+app-portable-unguarded = Maille couldn’t keep its folders on this drive private to you. Other people who use this PC can open and change them.
+app-microsoft-expired = Your Microsoft sign-in expired. Sign in again to continue.
+app-password-refused = The server stopped taking this account’s password. Sign in again to continue.
+app-token-refused = The server stopped taking this account’s API token. Sign in again to continue.
+app-google-expired = Your Google sign-in expired. Connect again to continue.
+
+## Asking before deleting for good.
+
+# { $n } is how many conversations.
+app-delete-forever-title = { $n ->
+        [one] Delete forever?
+       *[other] Delete { $n } forever?
+    }
+app-delete-forever-body = They are deleted from the server for good. This can’t be undone.
+app-delete-forever = Delete forever
+# An assistant (Claude, Cursor…) connects to Maille for the first time. { $name } is the app.
+app-allow-assistant-title = Allow { $name }?
+app-allow-assistant-body = { $name } wants to use Maille’s assistant tools. It can only reach the accounts you turn on in Settings › Assistants MCP, and Maille asks you before anything is sent. Mail it reads goes to that assistant’s provider.
+app-allow-assistant = Allow
+# An assistant asks to send a draft it wrote. { $name } is the assistant, { $account } the address.
+app-assistant-send-title = Send for { $name }?
+app-assistant-send-body = { $name } wrote this message from { $account }. Send it as it is, or edit it first. You can still undo for a few seconds after sending.
+app-assistant-send = Send
+app-assistant-edit = Edit
+app-assistant-send-new = new
+app-assistant-send-from = From
+app-assistant-send-to = To
+app-assistant-send-cc = Cc
+app-assistant-send-bcc = Bcc
+app-assistant-send-subject = Subject
+app-assistant-send-files = Files
+app-assistant-delete-title = Delete this draft?
+# { $people }: the addresses, with commas between them.
+app-assistant-send-unknown = You have never written to { $people }.
+# Counts down to the message going, beside Undo send. { $n } is the seconds left.
+app-assistant-send-in = Sending in { $n } s
+app-assistant-sending = Sending for { $name }…
+app-assistant-unsent = Not sent. The draft is still in Drafts.
+# Edit was pressed on an assistant's message while another one is being written in Maille.
+app-assistant-edit-busy = Finish or close what is open in Maille first, then edit this message.
+# Edit was pressed on it, but its draft had been changed meanwhile: the composer shows that one.
+app-assistant-edit-changed = This draft changed in the meantime. Here it is as it is now, without the changes you made in the conversation.
+# In the command palette, while an assistant's question waits in its own window: goes to it.
+app-assistant-answer = Answer the assistant’s question
+# How many people a message goes to, over a list too long to show whole. { $n } is 4 or more.
+app-assistant-send-people = { $n } recipients
+# An assistant asks to make or delete a filter, which is shown below. { $name } is the
+# assistant, { $account } the address.
+app-assistant-filter-title = Let { $name } add a filter?
+app-assistant-filter-body = { $name } wants to add this filter to { $account }. It sorts new mail there from now on. You can change it in Settings › Filters.
+app-assistant-filter-delete-title = Let { $name } delete a filter?
+app-assistant-filter-delete-body = { $name } wants to delete this filter from { $account }. Mail it already sorted stays where it is.
+# An assistant asks to set up a smart mailbox or change a setting, which is shown below.
+# { $name } is the assistant.
+app-assistant-smart-title = Let { $name } add a smart mailbox?
+app-assistant-smart-body = { $name } wants to add this smart mailbox to the sidebar. It only lists mail, and moves nothing.
+app-assistant-smart-add = Add smart mailbox
+app-assistant-smart-change-title = Let { $name } change a smart mailbox?
+# { $mailbox } is the name it has now.
+app-assistant-smart-change-body = { $name } wants to change “{ $mailbox }” to this.
+app-assistant-smart-delete-title = Let { $name } delete a smart mailbox?
+app-assistant-smart-delete-body = { $name } wants to delete this smart mailbox. The mail it lists stays where it is.
+# Before what else a smart mailbox lists: "Include messages from Trash".
+app-assistant-smart-also = Also
+app-assistant-change = Change
+app-assistant-setting-title = Let { $name } change a setting?
+app-assistant-setting-body = { $name } wants to change this setting. You can change it back in Settings.
+app-assistant-setting = Setting
+app-assistant-setting-now = Now
+# Before the value the setting would have.
+app-assistant-setting-then = Changes to
+app-assistant-setting-on = On
+app-assistant-setting-off = Off
+app-full-access-title = One more permission
+app-full-access-body = Deleting permanently needs Google’s full mail access, which Maille does not ask for until it is needed. Google opens in your browser to allow it; nothing is deleted until you do.
+app-full-access-continue = Continue in browser
+# { $bin } is "spam" or "trash".
+app-empty-bin-title = { $bin ->
+        [spam] Empty Spam?
+       *[trash] Empty Trash?
+    }
+# { $n } is how many accounts it is emptied in.
+app-empty-bin-body = { $bin ->
+        [spam] { $n ->
+            [one] Everything in Spam is deleted from the server for good. This can’t be undone.
+           *[other] Everything in Spam is deleted from the server for good, in all { $n } accounts. This can’t be undone.
+        }
+       *[trash] { $n ->
+            [one] Everything in Trash is deleted from the server for good. This can’t be undone.
+           *[other] Everything in Trash is deleted from the server for good, in all { $n } accounts. This can’t be undone.
+        }
+    }
+app-empty-bin = { $bin ->
+        [spam] Empty Spam
+       *[trash] Empty Trash
+    }
+# { $name } is the label’s or folder’s name.
+app-delete-label-title = Delete “{ $name }”?
+app-delete-folder-body = It is a folder on this account's server: it is deleted with the mail in it.
+app-delete-label-body = The label is removed from Gmail. The mail it was on stays where it is.
+# A label of a JMAP account (Fastmail): its server, not Gmail. “Done” is app-view-done.
+app-delete-jmap-label-body = The label is removed from your mail server. Mail that is only in it moves to Done; the rest stays where it is.
+# A label of Proton Mail, through Proton Mail Bridge (not one of its folders).
+app-delete-proton-label-body = The label is removed from Proton Mail. The mail it was on stays where it is.
+# A folder of Proton Mail, through Proton Mail Bridge: its mail stays in Proton's All Mail.
+app-delete-proton-folder-body = The folder is removed from Proton Mail. The mail in it stays in All Mail.
+# A tag of an IMAP account (a keyword on its messages).
+app-delete-tag-body = The tag is removed from the mail on your mail server. The mail stays where it is.
+app-delete-folder = Delete folder
+app-delete-label = Delete label
+app-delete-tag = Delete tag
+# { $n } is how many accounts have the label.
+app-delete-every-label-body = { $n ->
+        [one] It is removed from this account:
+       *[other] { $n } accounts have it. Pick the ones to remove it from:
+    }
+
+## The screen shown in place of the mail while signed out, signing in or loading.
+
+app-status-sign-in-again = Sign in again
+app-status-sign-in = Sign in
+app-status-microsoft-ended = Microsoft ended this account’s sign-in. Maille opens Microsoft in your browser to sign in again.
+app-status-waiting-microsoft = Waiting for Microsoft
+app-status-waiting-google = Waiting for Google
+app-status-finish-in-browser = Finish signing in in your browser, then come back here.
+app-status-google-app-password = Google stopped taking this account’s app password. Sign in again with a new one.
+app-status-jmap-password = The server stopped taking this account’s password. Sign in again, or use an app password or API key if the server makes them.
+app-status-jmap-token = The server stopped taking this account’s API token. Sign in again with a new one.
+app-status-own-servers = The mail server stopped taking this account’s password. Sign in again, or use an app password if the account has two-step sign-in.
+app-status-connect = Connect your inbox
+app-status-first-gmail = Add Gmail with an app password from your Google Account, or any other address. Your mail stays on this { -device }, encrypted.
+app-status-add-gmail = Add Gmail
+app-status-google = Maille opens Google in your browser to sign in. It can read and archive your mail, and send what you write. Deleting mail forever asks Google for your permission first.
+app-status-connect-gmail = Connect Gmail
+app-status-failed = Something went wrong
+app-status-try-again = Try again
+app-status-waiting-secrets = { $os ->
+        [macos] Waiting for the Keychain
+        [windows] Waiting for Credential Manager
+       *[linux] Waiting for the keyring
+    }
+app-status-fetching = Fetching your inbox
+app-status-few-seconds = This takes a few seconds.
+app-welcome-private = Maille signs in with your provider. Your mail stays on this { -device }, encrypted.
+app-status-other-address = Use another address
+app-google-before = Signed in with Google before?
+app-use-google-sign-in = Use Google sign-in
+app-google-stuck = Stuck on Google’s page?
+app-use-app-password = Use an app password
+
+## Checking for mail, and its notifications.
+
+# The sample notification posted to check notifications work (MAILLE_NOTIFY_TEST).
+app-mailbox-notify-test = Notifications are working.
+# A notification for the new mail beyond the few shown one by one.
+app-mailbox-more-new = { $n ->
+        [one] { $n } more new message
+       *[other] { $n } more new messages
+    }
+# Notification titles for a snoozed conversation coming back.
+app-mailbox-no-reply-yet = No reply yet
+app-mailbox-back-from-snooze = Back from snooze
+# An account whose server has stopped answering, or several ("Work, Home +1"); { $time }
+# is when it last answered: "9:41 PM", with the date when not today.
+app-mailbox-last-updated = { $account }: last updated { $time }
+# The same, when it has not answered since Maille started.
+app-mailbox-not-checked = { $account }: could not be checked for new mail
+# { $error } is what went wrong, as the engine or server said it.
+app-mailbox-draft-not-deleted = The draft was not deleted: { $error }
+app-mailbox-account-offline = That account is offline. The change is made when it is back.
+
+## Settings › Diagnostics › Email to support.
+
+# The start of the message to support, above the attached report. The blank lines are
+# where the user writes.
+app-diagnostics-body =
+    What happened, and what were you doing?{"\u000A"}{"\u000A"}{"\u000A"}The diagnostics report is attached. It holds no mail, addresses or passwords.
+
+## Settings › Privacy › Apple Contacts (macOS only), the line under its switch.
+
+app-contacts-about = Suggests addresses, finds people in search and shows their photos, from the contacts on this Mac. Nothing is sent anywhere.
+app-contacts-restricted = Apple Contacts is not available on this Mac.
+app-contacts-denied = Maille is not allowed to read your contacts. You can allow it in System Settings.
+app-contacts-not-asked = Maille needs your permission to read your contacts.
+app-contacts-waiting = Waiting for macOS to ask you for access.
+app-contacts-not-read = Your contacts could not be read.
+app-contacts-reading = Reading your contacts.
+# { $n } is the count, for the plural; { $count } is the same count as shown ("1,204").
+app-contacts-count = { $n ->
+        [0] No contacts with an email address on this Mac.
+        [one] { $count } contact with an email address.
+       *[other] { $count } contacts with an email address.
+    }
+
+## Settings › Privacy, the hint under “Keep mail on this { -device } for”: how far the mail kept is filled in.
+
+# { $date } is a month and year ("March 2025").
+app-kept-through = Kept since { $date }
+# { $n } is the count, for the plural; { $count } is the same count as shown ("4,120").
+app-kept-filling = { $n ->
+        [one] Counting mail: { $count } conversation so far
+       *[other] Counting mail: { $count } conversations so far
+    }
+# With conversations off, after the conversations: their messages one by one, listed
+# before they download. { $n } is the count, for the plural; { $count } is the same
+# count as shown ("12,350").
+app-kept-listing-messages = { $n ->
+        [one] Listing messages: { $count } message so far
+       *[other] Listing messages: { $count } messages so far
+    }
+# After the conversations, their messages: how many conversations still wait for theirs.
+# { $n } is the count, for the plural; { $count } is the same count as shown ("1,250").
+app-kept-downloading = { $n ->
+        [one] Downloading mail: { $count } conversation left
+       *[other] Downloading mail: { $count } conversations left
+    }
+# Under the bar while the download waits: why. Also above Settings in the sidebar.
+app-kept-paused-offline = You’re offline
+app-kept-paused-signed-out = Signed out. Sign in again to continue
+app-kept-paused-slow-down = The server asked to slow down
+app-kept-paused-no-answer = The server isn’t responding
+# Gmail limits how much an account downloads a day: Maille waits for room again.
+app-kept-paused-daily-limit = Daily download limit reached
+# One of those, and when it tries again today. { $why } is one of them; { $time } is a
+# time of day ("12:10 PM").
+app-kept-paused-retry = { $why }. Retrying at { $time }
+# The same when it tries again on another day. { $when } is a day and time, like
+# "tomorrow at 12:10 PM" or "Tue 12:10 PM".
+app-kept-paused-retry-day = { $why }. Retrying { $when }
+
+## Where saved attachments go.
+
+# The Downloads folder, by the name the system shows it with.
+app-downloads = Downloads
+
+## The loading screen, while the first load waits for the server.
+
+app-loading-slow = The mail server is taking a while to answer: a large mailbox can take some minutes the first time. Maille keeps trying by itself; nothing is needed from you.
+app-loading-rate-limited = The mail service asked Maille to slow down for a moment. It keeps trying by itself; nothing is needed from you.
+
+# The card at the bottom of the window while an account's mail service holds it back for
+# asking too much (Gmail's bandwidth limit), under app-cooldown-title. { $account } is its
+# address.
+app-cooldown-card = Mail service limit reached: { $account }
+# Beside it: when it is checked again. { $time } is minutes and seconds ("4:07").
+app-cooldown-left = Retrying in { $time }
+# The same, once the wait is over and it is being checked.
+app-cooldown-now = Retrying…
+# The card's title, and the notification when that starts.
+app-cooldown-title = Sync paused
+app-cooldown-body = { $account } reached its mail service's limit. Maille retries by itself in { $time }.
+
+## For screen readers: the main window's panes.
+
+# The list of conversations beside the sidebar.
+app-list-a11y = Conversations
+# The system's Open or Save window did not appear. { $error } is what the system said.
+app-file-window-failed = Could not open the file window: { $error }

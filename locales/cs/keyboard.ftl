@@ -1,0 +1,75 @@
+# The shortcuts sheet (?): its tabs, and what each row's keys do.
+keyboard-tab-move = Pohyb
+keyboard-tab-triage = Třídění
+keyboard-tab-write = Psaní
+keyboard-tab-compose = Nová zpráva
+keyboard-tab-window = Okno
+keyboard-next-thread = Další / předchozí konverzace
+keyboard-sidebar = Přejít do postranního panelu
+keyboard-first-thread = První / poslední konverzace
+keyboard-pick-thread = Vybrat otevřenou konverzaci
+keyboard-pick-more = Vybrat další konverzace
+keyboard-open-window = Otevřít ve vlastním okně
+keyboard-page = O stránku dolů / nahoru
+keyboard-go-to = Přejít do schránky
+keyboard-switch-account = Přepnout účet
+keyboard-back-forward = Zpět / vpřed
+keyboard-mark-done = Označit jako hotové
+keyboard-snooze = Odložit
+keyboard-move-to = Přesunout do složky / přidat štítek
+keyboard-star = Hvězdička / označit jako nepřečtené
+keyboard-trash-spam = Přesunout do koše / nahlásit spam
+keyboard-undo = Zpět
+keyboard-select-all = Vybrat vše
+keyboard-search = Hledání / paleta příkazů
+keyboard-original = Původní formátování nebo čtečka
+keyboard-more-actions = Další akce
+keyboard-new-message = Nová zpráva
+keyboard-reply = Odpovědět / odpovědět všem
+keyboard-forward = Přeposlat
+keyboard-undo-send = Vrátit odeslání
+keyboard-send-scheduled = Odeslat naplánovanou zprávu hned
+keyboard-unread-only = Jen nepřečtené / vše
+keyboard-sidebar-order = Posunout řádek postranního panelu nahoru / dolů
+keyboard-sidebar-nest = Vnořit štítek pod ten nad ním / vyjmout ho
+keyboard-reader-tab = Odkazy a tlačítka v konverzaci
+keyboard-send = Odeslat
+keyboard-send-later = Odeslat později
+keyboard-save-draft = Uložit koncept
+keyboard-attach = Přiložit soubory
+keyboard-discard = Zahodit koncept
+keyboard-next-field = Další / předchozí pole
+keyboard-full-compose = Psaní ve vlastním okně, nebo zpět
+keyboard-format = Tučné, kurzíva, podtržené
+keyboard-link = Přidat odkaz
+keyboard-paste-plain = Vložit bez formátování
+keyboard-toggle-sidebar = Zobrazit nebo skrýt postranní panel
+keyboard-toggle-list = Zobrazit nebo skrýt seznam zpráv
+keyboard-reload = Zkontrolovat poštu
+keyboard-theme = Světlý nebo tmavý
+keyboard-print = Tisknout konverzaci / zprávu
+keyboard-zoom = Velikost textu e-mailů (s { $os ->
+        [macos] ⌥
+       *[other] Alt
+    } zvětší vše)
+keyboard-full-view = Číst v plném zobrazení / zpět na seznam
+keyboard-settings = Nastavení / tyto zkratky
+keyboard-close = Zavřít okno / ukončit
+keyboard-minimise = Minimalizovat / skrýt Nimbru
+# Between keys: "G then I".
+keyboard-then = pak
+# An action with no key set.
+keyboard-no-key = bez klávesy
+keyboard-right-click = Kliknutí pravým
+keyboard-key-ctrl = Ctrl
+keyboard-key-shift = Shift
+keyboard-key-enter = Enter
+keyboard-key-backspace = Backspace
+keyboard-key-delete = Del
+keyboard-key-insert = Ins
+keyboard-key-home = Home
+keyboard-key-end = End
+keyboard-key-page-up = PgUp
+keyboard-key-page-down = PgDn
+keyboard-key-space = Mezerník
+keyboard-key-escape = Esc

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Starts the MCP helper of the Maille installed on this computer (the plugin holds no server
+# of its own: the app serves the tools). Its messages go to stderr; stdout is MCP's.
+set -eu
+for helper in \
+  "/Applications/Maille.app/Contents/MacOS/maille-mcp" \
+  "$HOME/Applications/Maille.app/Contents/MacOS/maille-mcp"; do
+  [ -x "$helper" ] && exec "$helper" "$@"
+done
+if [ "$(uname)" = Darwin ] && command -v mdfind >/dev/null; then
+  app="$(mdfind "kMDItemCFBundleIdentifier == 'io.github.murathalacoglu_eng.maille'" | head -1)"
+  [ -n "$app" ] && [ -x "$app/Contents/MacOS/maille-mcp" ] && exec "$app/Contents/MacOS/maille-mcp" "$@"
+fi
+command -v maille-mcp >/dev/null && exec maille-mcp "$@"
+[ -x "$HOME/.local/bin/maille-mcp" ] && exec "$HOME/.local/bin/maille-mcp" "$@"
+echo "maille-mcp: Maille isn't installed (https://github.com/murathalacoglu-eng/maille)" >&2
+exit 1

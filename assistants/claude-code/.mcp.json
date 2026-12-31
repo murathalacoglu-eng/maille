@@ -1,0 +1,6 @@
+{
+  "maille": {
+    "command": "${CLAUDE_PLUGIN_ROOT}/bin/maille-mcp",
+    "args": []
+  }
+}

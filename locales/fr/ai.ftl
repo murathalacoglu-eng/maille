@@ -1,0 +1,267 @@
+# Writing help: the user's own model (on this computer, their API key, or their installed
+# Claude Code or Codex) summarizing, translating and editing mail. Settings › AI, the
+# reader's card, and what went wrong.
+
+## Where requests go
+
+ai-provider-local = Sur votre { -device }
+ai-provider-anthropic = API Anthropic
+ai-provider-openai = API OpenAI
+ai-provider-gemini = API Gemini
+ai-provider-custom = Autre service
+ai-provider-claude-code = Claude Code
+ai-provider-codex = Codex
+ai-provider-antigravity = Antigravity
+# The card's line naming where it ran, before the model: "On this Mac · qwen3.5:9b".
+ai-source-local = Sur votre { -device }
+
+## Settings › AI
+
+settings-tab-ai = IA
+settings-ai-on = Aide à la rédaction
+settings-ai-on-detail = Résumés, traductions et retouches par un modèle de votre choix. Maille n’a aucun serveur à lui : les requêtes vont uniquement là où vous le choisissez.
+settings-ai-missing-model = Choisissez un modèle ci-dessous. D’ici là, l’Aide à la rédaction reste masquée dans vos e-mails.
+settings-ai-missing-key = Ajoutez votre clé d’API ci-dessous. D’ici là, l’Aide à la rédaction reste masquée dans vos e-mails.
+settings-ai-missing-program = Le programme n’est pas installé là où Maille le cherche. Installez-le et connectez-vous, ou choisissez un autre fournisseur. D’ici là, l’Aide à la rédaction reste masquée dans vos e-mails.
+settings-ai-missing-address = Cette adresse est inutilisable : elle doit être en https, ou en http simple vers localhost. Tant que ce n’est pas corrigé, l’Aide à la rédaction reste masquée dans vos e-mails.
+settings-ai-provider = Destination des requêtes
+settings-ai-provider-label = Fournisseur
+settings-ai-stays-local = Reste sur votre { -device } : votre courrier n’est envoyé nulle part.
+# { $provider }: a company ("Anthropic") or a service's address.
+settings-ai-sends-to = Envoie à { $provider } le courrier concerné par votre demande, et les e-mails que Maille trouve pour répondre à vos questions, selon ses conditions.
+settings-ai-voice = Écrire comme moi
+settings-ai-voice-detail-local = Montre au modèle jusqu’à 10 e-mails que vous avez envoyés, pour que ses textes vous ressemblent. Ils restent sur votre { -device }.
+# { $provider }: a company ("Anthropic") or a service's address.
+settings-ai-voice-detail = Montre au modèle jusqu’à 10 e-mails que vous avez envoyés, pour que ses textes vous ressemblent. Ils sont envoyés à { $provider } avec votre demande.
+settings-ai-address = Adresse
+settings-ai-address-local-detail = L’adresse où Ollama, LM Studio, llama.cpp ou Jan écoute sur votre { -device }.
+settings-ai-address-detail = L’adresse compatible OpenAI du service, commençant par https://.
+settings-ai-address-invalid = Utilisez une adresse https://, ou http:// sur votre { -device }.
+settings-ai-detecting = Recherche d’Ollama et de LM Studio…
+# { $runtimes }: the names of what answered, "Ollama, LM Studio".
+settings-ai-detected = En cours d’exécution : { $runtimes }
+settings-ai-detected-none = Rien ne tourne aux adresses habituelles.
+settings-ai-install-hint = Installez Ollama ou LM Studio, puis téléchargez un modèle comme qwen3.5:9b ou gemma4:12b.
+settings-ai-key = Clé API
+settings-ai-key-placeholder = Collez votre clé API
+settings-ai-key-detail = Conservée dans { -secrets }, jamais réaffichée.
+settings-ai-key-optional = Seulement si le service en demande une. Conservée dans { -secrets }.
+settings-ai-key-saved = Enregistrée dans { -secrets }.
+settings-ai-key-elsewhere = La clé enregistrée est pour { $address } et n’est pas envoyée à ce service. Collez la clé de celui-ci s’il en demande une.
+settings-ai-key-save = Enregistrer
+settings-ai-key-forget = Oublier
+settings-ai-model = Modèle
+settings-ai-model-default = Par défaut
+settings-ai-model-detail = Les modèles que ce fournisseur vous propose.
+settings-ai-models-loading = Chargement des modèles…
+settings-ai-models-unavailable = Aucun modèle
+settings-ai-models-none = Il ne propose aucun modèle.
+settings-ai-models-none-local = Aucun modèle pour l’instant. Téléchargez-en un, puis actualisez.
+settings-ai-models-no-runtime = Rien ne tourne. Lancez Ollama ou LM Studio, puis actualisez.
+settings-ai-models-no-key = Enregistrez d’abord votre clé API.
+settings-ai-models-refused = La clé a été refusée.
+settings-ai-refresh = Actualiser
+settings-ai-limit = Longueur maximale des réponses
+settings-ai-limit-detail = Le maximum qu’un modèle peut écrire pour une réponse, en tokens, sa réflexion comprise. Augmentez-la si les réponses s’arrêtent avant d’être finies.
+settings-ai-cli-program = Programme
+settings-ai-cli-missing = Introuvable. Installez-le et connectez-vous, puis rouvrez cette page.
+settings-ai-cli-model-detail = Par défaut, Claude Code choisit le modèle. Les autres sont toujours son modèle le plus récent de ce type.
+settings-ai-codex-model-detail = Le modèle que Codex choisit pour vous.
+settings-ai-claude-code-note = Passe par votre propre Claude Code, avec votre forfait Claude et selon les conditions d’Anthropic. Maille ne lit jamais votre connexion et ne lui donne aucun outil.
+settings-ai-codex-note = Passe par votre propre Codex, avec votre forfait ChatGPT ou votre clé et selon les conditions d’OpenAI. Maille ne lit jamais votre connexion et l’arrête s’il tente d’utiliser un outil.
+settings-ai-gemini-note = Obtenez une clé dans Google AI Studio, depuis un projet Cloud avec la facturation activée. Avec l’offre gratuite de Google, ce que vous envoyez peut servir à améliorer ses produits et être lu par ses évaluateurs.
+settings-ai-antigravity-model-detail = Les modèles que votre Antigravity propose. Par défaut, c’est celui qu’il choisit.
+settings-ai-antigravity-note = Passe par votre propre Antigravity, avec votre compte Google ou votre clé et selon les conditions de Google. Maille ne lit jamais votre connexion et l’arrête s’il tente d’utiliser un outil. Nécessite la version 1.5.1 ou plus récente.
+settings-ai-try = Essayer
+settings-ai-try-detail = Corrige une phrase courte, pour vérifier qu’il répond.
+settings-ai-try-button = Essayer
+settings-ai-try-running = Envoi de la demande…
+# { $answer }: the model's answer.
+settings-ai-try-worked = Ça marche : « { $answer } »
+settings-ai-facts = Comment ça marche
+settings-ai-fact-server = Maille n’a ni service d’IA ni serveur intermédiaire : il s’adresse directement au fournisseur que vous choisissez, avec votre propre clé ou connexion.
+settings-ai-fact-review = Aucun modèle n’envoie, ne déplace ni ne modifie quoi que ce soit. Vous voyez chaque réponse d’abord, et choisissez ce que vous gardez.
+settings-ai-fact-tools = Les modèles reçoivent le texte concerné, ou les e-mails que Maille trouve pour répondre à votre question, et rien d’autre : aucun outil, aucun fichier.
+
+## The reader's card
+
+ai-card-summary = Résumé
+# { $language }: the language's own name, "Deutsch".
+ai-card-translation = Traduction · { $language }
+ai-card-thinking = Réflexion…
+# After the model's name, on an answer written like the user's own emails ("Haiku · like 8 of your emails").
+ai-card-voice = { $count ->
+    [one] d’après { $count } de vos e-mails
+   *[other] d’après { $count } de vos e-mails
+}
+ai-card-copy = Copier
+ai-card-again = Réessayer
+ai-card-close = Fermer
+ai-card-open-settings = Ouvrir les Réglages
+# { $provider }: a company ("Anthropic") or a service's address.
+ai-card-notice = La conversation sera envoyée à { $provider }, selon ses conditions. Cette question ne vous sera posée qu’une fois.
+ai-card-continue = Continuer
+ai-card-cancel = Annuler
+ai-menu-summarize = Résumer
+ai-menu-translate = Traduire le message
+ai-menu-translate-to = Traduire en…
+ai-language-search = Rechercher une langue
+# The last row of the list of languages while the search names none of them:
+# { $language } is what was typed, used as the language.
+ai-menu-translate-typed = Traduire en « { $language } »
+ai-review-go = Générer
+
+## The composer's writing help: ⌘J's menu and the card above the message
+
+ai-compose-tip = Aide à la rédaction
+ai-menu-write = Écrire…
+ai-menu-tone = Changer le ton…
+ai-menu-ask = Modifier…
+ai-menu-back = Retour
+ai-action-write = Écrire
+ai-action-reply = Répondre
+ai-action-improve = Améliorer
+ai-action-fix-grammar = Corriger la grammaire
+ai-action-shorten = Raccourcir
+ai-action-expand = Développer
+ai-action-ask = Modifier
+ai-tone-friendlier = Plus amical
+ai-tone-more-formal = Plus formel
+ai-tone-more-direct = Plus direct
+ai-tone-more-confident = Plus assuré
+ai-card-title = Aide à la rédaction
+ai-ask-write = Que doit-il dire ?
+ai-ask-ask = Que faut-il changer ?
+# { $provider }: a company ("Anthropic") or a service's address.
+ai-review-notice = Votre texte, et la conversation à laquelle vous répondez, seront envoyés à { $provider }, selon ses conditions. Cette question ne vous sera posée qu’une fois.
+# The same, with Settings › AI › Write like me on.
+ai-review-notice-voice = Ceci envoie à { $provider }, selon ses conditions, ce que vous avez écrit, la conversation à laquelle vous répondez et jusqu’à 10 e-mails que vous avez déjà envoyés, comme exemples de votre façon d’écrire. La question ne vous sera posée qu’une fois.
+ai-review-nothing = Écrivez d’abord quelque chose, ou sélectionnez le texte à modifier.
+ai-review-replace = Remplacer
+ai-review-insert = Insérer
+ai-review-apply-tip = Placer dans le message
+ai-review-stop = Arrêter
+ai-review-discard = Supprimer
+
+## Fix grammar, in the message itself: the bar over it, and each correction's own box
+
+ai-fix-word = Une correction
+ai-fix-working = Correction en cours…
+ai-fix-previous = Correction précédente
+ai-fix-next = Correction suivante
+ai-fix-original = Original
+ai-fix-reject = Refuser
+ai-fix-accept = Accepter
+ai-fix-accepted = Corrections acceptées
+ai-fix-rejected = Texte d’avant remis
+ai-fix-none = Aucune faute trouvée
+ai-fix-put-back = Remettre
+ai-fix-correct = Corriger
+ai-fix-count = { $count ->
+    [one] { $count } correction
+    *[other] { $count } corrections
+}
+
+# The same, once writing help changed the message any other way (shorter, as asked, translated)
+ai-edit-word = Une modification
+ai-edit-previous = Modification précédente
+ai-edit-next = Modification suivante
+ai-edit-accepted = Modifications acceptées
+ai-edit-none = Rien à modifier
+ai-edit-count = { $count ->
+    [one] { $count } modification
+    *[other] { $count } modifications
+}
+
+## What went wrong (`AiError`)
+
+ai-error-not-set-up = L’aide à la rédaction n’est pas encore configurée : choisissez un fournisseur et un modèle dans Réglages › IA.
+ai-error-bad-endpoint = Cette adresse ne peut pas être utilisée. Utilisez https://, ou http:// seulement sur votre { -device }.
+ai-error-unreachable = Aucune réponse. Le modèle est-il lancé, et êtes-vous en ligne ?
+ai-error-unauthorized = La clé ou la connexion a été refusée.
+ai-error-rate-limited = Le fournisseur est surchargé ou la limite de votre forfait est atteinte. Réessayez plus tard.
+ai-error-no-such-model = Ce modèle n’est pas disponible. Choisissez-en un autre dans Réglages › IA.
+ai-error-too-long = C’est trop long pour ce modèle.
+ai-error-provider = Le fournisseur n’a pas pu répondre cette fois.
+ai-error-bad-answer = La réponse est illisible.
+ai-error-cli-missing = Le programme n’est pas installé là où Maille le cherche.
+ai-error-cli-signed-out = Il n’est pas connecté. Ouvrez-le dans un terminal et connectez-vous d’abord.
+ai-error-tool-refused = Il a tenté d’utiliser un outil, alors Maille l’a arrêté.
+ai-error-cli-outdated = Cette version est trop ancienne pour Maille. Mettez-la à jour, puis réessayez.
+ai-error-cli-extras = Il a des hooks ou des serveurs MCP configurés, qui pourraient s’exécuter avant que Maille puisse les arrêter. Supprimez-les ou choisissez un autre fournisseur.
+ai-error-timed-out = Pas de réponse à temps.
+ai-error-cancelled = Arrêté.
+
+## An answer stopped at the limit (Settings › AI) before it was finished
+
+# { $limit }: the limit in tokens, its thousands grouped ("10,000"); always a round number of thousands.
+ai-limit-reached = La réponse a atteint la limite de { $limit } tokens et s’est arrêtée avant d’être finie.
+ai-limit-change = Modifier la limite
+
+## The panel beside the mail (ask_panel.rs)
+
+ask-title = Demander
+ask-placeholder = Un e-mail à retrouver, une question…
+# The field once something was asked: a correction ("no, the whole year") or another question.
+ask-placeholder-next = Précisez, ou demandez autre chose…
+# Over questions about the email that is open. { $subject }: its subject.
+ask-about-open = Sur « { $subject } »
+# Over questions about every email.
+ask-about-all = Dans tout votre courrier
+ask-new = Nouvelle conversation
+ask-send = Demander
+ask-stopped = Arrêté.
+ask-suggest-find = Retrouve les factures du mois dernier
+ask-suggest-week = Quoi d’important cette semaine ?
+ask-suggest-todo = Qu’est-ce que je dois faire ?
+ask-suggest-reply = Prépare une réponse
+ask-needs-model = Choisissez le modèle qui répond dans Réglages › IA.
+# { $provider }: a company ("Anthropic") or a service's address.
+ask-notice = Vos questions seront envoyées à { $provider }, selon ses conditions. S’il faut lire des e-mails pour répondre, ils y seront envoyés aussi. Cette question ne vous sera posée qu’une fois.
+ask-replying = La réponse est ouverte. Le texte proposé s’y écrit : relisez-le avant de l’envoyer.
+ask-reply-busy = Terminez ou fermez d’abord le message en cours.
+# The model's answer could not be used.
+ask-unclear = Le modèle n’a pas compris. Réessayez, ou dites-le autrement.
+ask-looking = Recherche…
+ask-found = { $n ->
+    [one] { $count } e-mail trouvé. Il est dans la liste.
+   *[other] { $count } e-mails trouvés. Ils sont dans la liste.
+}
+ask-found-about = Environ { $count } e-mails trouvés. Ils sont dans la liste.
+ask-found-none = Aucun e-mail trouvé.
+ask-wider-dates = Chercher à toutes les dates
+ask-wider-words = Chercher sans les mots
+ask-read = { $count ->
+    [0] Aucun e-mail lu par l’IA
+    [one] { $count } e-mail lu par l’IA
+   *[other] { $count } e-mails lus par l’IA
+}
+# When not all that was found was read. { $found }: how many were found.
+ask-read-of = E-mails lus par l’IA : { $count } sur { $found } trouvés
+# { $found }: how many were counted, and there are more.
+ask-read-of-more = E-mails lus par l’IA : { $count } sur plus de { $found } trouvés
+# A button: has the AI read { $count } more of the emails found, and answer again.
+ask-read-more = { $count ->
+    [one] Lire { $count } autre
+   *[other] Lire { $count } autres
+}
+# A button: opens a reply to { $name }, who wrote the email the answer comes from.
+ask-reply-to = Répondre à { $name }
+# { $provider }: the company whose model was asked, such as Anthropic.
+ask-sealed = { $count ->
+    [one] Un e-mail trouvé est chiffré : il n’a pas été envoyé à { $provider }. La réponse peut être incomplète.
+   *[other] { $count } e-mails trouvés sont chiffrés : ils n’ont pas été envoyés à { $provider }. La réponse peut être incomplète.
+}
+# { $what }: what was looked for, as the ask-with- messages say it: "de Orange, « facture »".
+ask-step-searched = Recherche : { $what }
+ask-step-read = Lecture de « { $subject } »
+ask-with-word = « { $word } »
+ask-with-from = de { $who }
+ask-with-to = à { $who }
+ask-with-person = avec { $who }
+ask-with-subject = objet « { $word } »
+ask-with-attachment = avec une pièce jointe
+ask-with-since = depuis le { $day }
+ask-with-before = avant le { $day }
+ask-with-not = sauf { $what }
+ask-with-or = ou

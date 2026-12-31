@@ -1,0 +1,30 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.96,0.98,1.0,1.0"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.03,0.08,0.19,1.0"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Maille",
+      "layers": [
+        {
+          "name": "Maille",
+          "image-name": "maille.png",
+          "glass": false
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

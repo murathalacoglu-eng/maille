@@ -1,0 +1,25 @@
+/target
+.DS_Store
+dist/
+
+# Made by scripts/gpui-patch.sh sync: GPUI 0.3.0's crates plus patches/gpui.patch
+/third_party/gpui/
+tasks/
+
+# Local notes, kept outside the repo
+CLAUDE.md
+
+# Local agent working copies and settings
+.claude/
+
+# Local Cargo config
+.cargo/config.toml
+# Maille credentials, local profiles and OAuth downloads
+oauth.env
+google-oauth.json
+client_secret*.json
+.env
+.env.*
+/core/target/
+/core/Cargo.lock
+/node_modules/

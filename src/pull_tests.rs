@@ -1,0 +1,287 @@
+//! Pull to refresh lets the list go back exactly where it was: a trackpad gesture as macOS
+//! sends it (fingers down, moved, lifted, then the momentum as more moves), in GPUI's test
+//! app with a server in memory, as `app_tests`.
+
+use super::app_tests::launched_with;
+use super::list::{CLOSE_SECONDS, PULL_TRIGGER, Slot, rubber_band};
+use super::*;
+use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, ScrollEvent, TouchPhase, point};
+use maille_core::testing::Fake;
+
+/// A server with `count` conversations in the inbox, a minute apart.
+fn inbox_of(count: usize) -> Arc<Fake> {
+    let fake = Fake::new("me@example.com");
+    let now = chrono::Utc::now().timestamp_millis();
+    for i in 0..count {
+        let at = now - (i as i64 + 1) * 60_000;
+        fake.add(Fake::thread(&format!("t{i}"), &["INBOX"], at));
+    }
+    fake
+}
+
+/// One trackpad event over the list's rows, `dy` points down (the list's content follows).
+fn wheel(maille: &Entity<Maille>, cx: &mut gpui::VisualTestContext, dy: f32, phase: TouchPhase) {
+    let over = maille.read_with(cx, |n, _| n.list_scroll.bounds().center());
+    cx.simulate_event(ScrollEvent {
+        position: over,
+        delta: ScrollDelta::Pixels(point(px(0.), to_screen(dy))),
+        modifiers: Modifiers::none(),
+        touch_phase: phase,
+        source: Default::default(),
+    });
+}
+
+/// Fingers down, `moves` moves of `dy` each, fingers up; then the momentum macOS sends after
+/// them, which comes as more moves.
+fn gesture(
+    maille: &Entity<Maille>,
+    cx: &mut gpui::VisualTestContext,
+    dy: f32,
+    moves: usize,
+    momentum: &[f32],
+) {
+    wheel(maille, cx, 0., TouchPhase::Started);
+    for _ in 0..moves {
+        wheel(maille, cx, dy, TouchPhase::Moved);
+    }
+    wheel(maille, cx, 0., TouchPhase::Ended);
+    for &dy in momentum {
+        wheel(maille, cx, dy, TouchPhase::Moved);
+    }
+    cx.run_until_parked();
+}
+
+fn scroll(maille: &Entity<Maille>, cx: &mut gpui::VisualTestContext) -> f32 {
+    maille.read_with(cx, |n, _| from_screen(n.list_scroll.offset().y))
+}
+
+/// The list's first day heading, where it is drawn.
+fn heading(maille: &Entity<Maille>, cx: &mut gpui::VisualTestContext) -> Bounds<Pixels> {
+    let age = maille.read_with(cx, |n, _| {
+        n.list_slots(&n.visible())
+            .into_iter()
+            .find_map(|s| match s {
+                Slot::Header(age) => Some(age),
+                _ => None,
+            })
+            .expect("a day heading")
+    });
+    // GPUI looks selectors up by a `'static` name.
+    let selector: &'static str = format!("list-heading-{age:?}").leak();
+    cx.debug_bounds(selector).expect("the day heading drawn")
+}
+
+/// Waits until the strip has had time to close, and draws the list again.
+fn closed(maille: &Entity<Maille>, cx: &mut gpui::VisualTestContext) {
+    std::thread::sleep(Duration::from_secs_f32(CLOSE_SECONDS + 0.1));
+    maille.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+}
+
+/// The list at its top, as it was before the pull: no strip and no gap left above the
+/// rows, the heading where it was and none pinned.
+fn back_in_place(
+    maille: &Entity<Maille>,
+    cx: &mut gpui::VisualTestContext,
+    before: Bounds<Pixels>,
+) {
+    assert_eq!(scroll(maille, cx), 0.);
+    maille.read_with(cx, |n, _| {
+        assert_eq!(n.pull, 0.);
+        assert_eq!(n.pull_height(), None, "the strip has closed");
+    });
+    assert_eq!(heading(maille, cx), before);
+    assert!(cx.debug_bounds("list-pinned-heading").is_none());
+}
+
+/// A pull of `moves` moves of 8 points, as `pull_list` follows it (the swipe holds the
+/// gesture's first points back before it knows it is no swipe).
+fn pulled(moves: usize) -> f32 {
+    rubber_band(8. * moves.saturating_sub(1) as f32)
+}
+
+#[test]
+fn a_short_pull_let_go_settles_exactly_where_the_list_was() {
+    let fake = inbox_of(40);
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    assert!(maille.read_with(cx, |n, _| n.list_laid_out()));
+    let before = heading(&maille, cx);
+    assert_eq!(scroll(&maille, cx), 0.);
+    assert!(pulled(6) < PULL_TRIGGER);
+    // A short pull, let go with the fingers flicking back up: the momentum after it is the
+    // pull's and never scrolls the list while the strip closes.
+    gesture(&maille, cx, 8., 6, &[-6., -9., -7., -5., -3., -2., -1.]);
+    assert_eq!(scroll(&maille, cx), 0.);
+    maille.read_with(cx, |n, _| assert!(!n.pull_hold));
+    closed(&maille, cx);
+    back_in_place(&maille, cx, before);
+    // A scroll after it scrolls, its momentum too.
+    gesture(&maille, cx, -8., 6, &[]);
+    let at_lift = scroll(&maille, cx);
+    assert!(at_lift < 0., "{at_lift}");
+    for dy in [-8., -6., -4.] {
+        wheel(&maille, cx, dy, TouchPhase::Moved);
+    }
+    cx.run_until_parked();
+    assert!(
+        scroll(&maille, cx) < at_lift - 10.,
+        "{}",
+        scroll(&maille, cx)
+    );
+}
+
+#[test]
+fn a_pull_that_refreshes_settles_exactly_where_the_list_was() {
+    let fake = inbox_of(40);
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    let before = heading(&maille, cx);
+    assert!(pulled(25) > PULL_TRIGGER);
+    // Past the trigger: the check runs (the server in memory answers at once) and the strip
+    // closes after it, the momentum swallowed all along.
+    gesture(&maille, cx, 8., 25, &[-6., -9., -7., -5., -3., -2., -1.]);
+    assert_eq!(scroll(&maille, cx), 0.);
+    maille.read_with(cx, |n, _| assert!(!n.fetching() && !n.pull_hold));
+    closed(&maille, cx);
+    back_in_place(&maille, cx, before);
+}
+
+#[test]
+fn a_scrolls_momentum_still_scrolls_the_list() {
+    let fake = inbox_of(40);
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    // Begun at the top, up the list: no pull, and the momentum carries it on.
+    gesture(&maille, cx, -8., 6, &[]);
+    let at_lift = scroll(&maille, cx);
+    assert!(at_lift < 0., "{at_lift}");
+    for dy in [-8., -6., -4.] {
+        wheel(&maille, cx, dy, TouchPhase::Moved);
+    }
+    cx.run_until_parked();
+    assert!(
+        scroll(&maille, cx) < at_lift - 10.,
+        "{}",
+        scroll(&maille, cx)
+    );
+    // Back up past the top, with its momentum: back at the top, and no pull from it.
+    gesture(&maille, cx, 8., 10, &[8., 6., 4.]);
+    assert_eq!(scroll(&maille, cx), 0.);
+    maille.read_with(cx, |n, _| {
+        assert_eq!(n.pull, 0.);
+        assert_eq!(n.pull_height(), None);
+    });
+}
+
+/// A pull past the trigger, the fingers still down.
+fn held(maille: &Entity<Maille>, cx: &mut gpui::VisualTestContext) {
+    wheel(maille, cx, 0., TouchPhase::Started);
+    for _ in 0..25 {
+        wheel(maille, cx, 8., TouchPhase::Moved);
+    }
+    cx.run_until_parked();
+    maille.read_with(cx, |n, _| assert!(rubber_band(n.pull) > PULL_TRIGGER));
+}
+
+/// A trackpad event outside the list, in the window's top left corner.
+fn elsewhere(cx: &mut gpui::VisualTestContext, phase: TouchPhase) {
+    cx.simulate_event(ScrollEvent {
+        position: point(px(2.), px(2.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(0.))),
+        modifiers: Modifiers::none(),
+        touch_phase: phase,
+        source: Default::default(),
+    });
+    cx.run_until_parked();
+}
+
+#[test]
+fn a_pull_let_go_off_the_list_closes() {
+    let fake = inbox_of(40);
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    let before = heading(&maille, cx);
+    // Its end heard elsewhere, taken away by the system, or never heard before the next
+    // gesture.
+    for phase in [
+        TouchPhase::Ended,
+        TouchPhase::Cancelled,
+        TouchPhase::Started,
+    ] {
+        held(&maille, cx);
+        elsewhere(cx, phase);
+        maille.read_with(cx, |n, _| assert_eq!(n.pull, 0., "{phase:?}"));
+        closed(&maille, cx);
+        back_in_place(&maille, cx, before);
+    }
+}
+
+/// Swiped past where letting go marks it done: a gesture the system takes away puts the row
+/// back, and only fingers that lift run it.
+#[test]
+fn a_swipe_the_system_takes_away_runs_nothing() {
+    // Fewer than the list first loads, so all are in it.
+    for (phase, left) in [(TouchPhase::Cancelled, 20), (TouchPhase::Ended, 19)] {
+        let fake = inbox_of(20);
+        let mut app = gpui::TestAppContext::single();
+        let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+        // On the first row, under the day's heading.
+        let day = heading(&maille, cx);
+        let over = point(day.center().x, day.bottom() + to_screen(30.));
+        let mut across = |dx: f32, phase| {
+            cx.simulate_event(ScrollEvent {
+                position: over,
+                delta: ScrollDelta::Pixels(point(to_screen(dx), px(0.))),
+                modifiers: Modifiers::none(),
+                touch_phase: phase,
+                source: Default::default(),
+            });
+        };
+        across(0., TouchPhase::Started);
+        for _ in 0..15 {
+            across(40., TouchPhase::Moved);
+        }
+        across(0., phase);
+        // The row slides out before it is done.
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        maille.read_with(cx, |n, _| assert_eq!(n.visible().len(), left, "{phase:?}"));
+    }
+}
+
+/// The composer floats over the list: what is scrolled in its card stays there, and the mail
+/// around the card still scrolls.
+#[test]
+fn a_scroll_in_the_floating_composer_leaves_the_list_behind_it() {
+    let fake = inbox_of(40);
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    cx.simulate_keystrokes("c");
+    let list = maille.read_with(cx, |n, _| n.list_scroll.bounds());
+    let place = |cx: &mut gpui::VisualTestContext, left: f32| {
+        maille.update(cx, |n, cx| {
+            let composer = n.compose.as_mut().expect("a composer");
+            composer.position = Some((left, 60.));
+            composer.size = (620., 560.);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    // Over the middle of the list, from its fields to its footer.
+    place(cx, from_screen(list.center().x) - 310.);
+    for y in (70..=610).step_by(20) {
+        cx.simulate_event(ScrollEvent {
+            position: point(list.center().x, to_screen(y as f32)),
+            delta: ScrollDelta::Pixels(point(px(0.), to_screen(-40.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(scroll(&maille, cx), 0., "scrolled at {y}");
+    }
+    // Beside the card.
+    place(cx, from_screen(list.right()) + 20.);
+    wheel(&maille, cx, -40., TouchPhase::Moved);
+    cx.run_until_parked();
+    assert!(scroll(&maille, cx) < 0.);
+}

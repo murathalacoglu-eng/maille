@@ -1,0 +1,203 @@
+//! macOS: Maille's icon in the menu bar (`NSStatusItem`), a template image so it follows
+//! the menu bar's colours, with a menu: Open Maille, Check for Mail, Quit Maille. The Dock
+//! icon stays; closing the window hides it, as it always has.
+
+use std::cell::Cell;
+
+use objc2::runtime::ClassBuilder;
+use objc2::runtime::{AnyClass, AnyObject, Sel};
+use objc2::{class, msg_send, sel};
+
+use super::Clicked;
+use crate::integration::{Event, post};
+
+/// The class that hears the menu's items.
+const TARGET: &std::ffi::CStr = c"MailleTrayTarget";
+
+/// The menu's labels, in the app's language.
+pub struct Labels {
+    pub open: String,
+    pub check: String,
+    pub quit: String,
+}
+
+thread_local! {
+    /// The status item, while it shows (retained).
+    static ITEM: Cell<usize> = const { Cell::new(0) };
+}
+
+/// An NSString of `text` (autoreleased).
+unsafe fn ns_string(text: &str) -> *mut AnyObject {
+    // SAFETY: the caller's; `text` is valid UTF-8 for its length.
+    unsafe {
+        let object: *mut AnyObject = msg_send![class!(NSString), alloc];
+        let object: *mut AnyObject = msg_send![object,
+            initWithBytes: text.as_ptr().cast::<std::ffi::c_void>(),
+                   length: text.len(),
+                 encoding: 4usize];
+        msg_send![object, autorelease]
+    }
+}
+
+extern "C" fn open(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+    post(Event::Tray(Clicked::Open));
+}
+
+extern "C" fn check(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+    post(Event::Tray(Clicked::Check));
+}
+
+extern "C" fn quit(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+    post(Event::Tray(Clicked::Quit));
+}
+
+/// The menu's target, made once and kept for the life of the app.
+fn target() -> Option<*mut AnyObject> {
+    if AnyClass::get(TARGET).is_none() {
+        let mut decl = ClassBuilder::new(TARGET, class!(NSObject))?;
+        // SAFETY: the signatures match an action's (`-(void)name:(id)sender`).
+        unsafe {
+            decl.add_method(sel!(openMaille:), open as extern "C" fn(_, _, _));
+            decl.add_method(sel!(checkMail:), check as extern "C" fn(_, _, _));
+            decl.add_method(sel!(quitMaille:), quit as extern "C" fn(_, _, _));
+        }
+        decl.register();
+    }
+    thread_local! {
+        static MADE: Cell<usize> = const { Cell::new(0) };
+    }
+    let made = MADE.with(Cell::get);
+    if made != 0 {
+        return Some(made as *mut AnyObject);
+    }
+    let class = AnyClass::get(TARGET)?;
+    // SAFETY: main thread; a new NSObject of our class, kept (never released).
+    let object: *mut AnyObject = unsafe { msg_send![class, new] };
+    (!object.is_null()).then(|| {
+        MADE.with(|m| m.set(object as usize));
+        object
+    })
+}
+
+/// Shows the icon. False when the menu bar would not take it.
+pub fn install(labels: Labels) -> bool {
+    if ITEM.with(Cell::get) != 0 {
+        return true;
+    }
+    let Some(target) = target() else {
+        return false;
+    };
+    // SAFETY: main thread; AppKit objects made and wired here, the item retained in ITEM.
+    unsafe {
+        let bar: *mut AnyObject = msg_send![class!(NSStatusBar), systemStatusBar];
+        // NSVariableStatusItemLength.
+        let item: *mut AnyObject = msg_send![bar, statusItemWithLength: -1.0f64];
+        if item.is_null() {
+            return false;
+        }
+        let item: *mut AnyObject = msg_send![item, retain];
+        let button: *mut AnyObject = msg_send![item, button];
+        if !button.is_null() {
+            let bytes = include_bytes!("../assets/tray-macos.png");
+            let data: *mut AnyObject = msg_send![class!(NSData),
+                dataWithBytes: bytes.as_ptr().cast::<std::ffi::c_void>(), length: bytes.len()];
+            let image: *mut AnyObject = msg_send![class!(NSImage), alloc];
+            let image: *mut AnyObject = msg_send![image, initWithData: data];
+            if !image.is_null() {
+                // 24 by 18 points (the PNG is drawn at 2x, from Figma's Menu bar icon ·
+                // macOS); a template takes the bar's colour.
+                let _: () =
+                    msg_send![image, setSize: crate::appkit::NSSize { width: 24., height: 18. }];
+                let _: () = msg_send![image, setTemplate: true];
+                let _: () = msg_send![button, setImage: image];
+                let _: () = msg_send![image, release];
+            }
+            let _: () = msg_send![button, setToolTip: ns_string("Maille")];
+        }
+        let menu: *mut AnyObject = msg_send![class!(NSMenu), new];
+        let empty = ns_string("");
+        for (label, action) in [
+            (labels.open.as_str(), Some(sel!(openMaille:))),
+            (labels.check.as_str(), Some(sel!(checkMail:))),
+            ("", None),
+            (labels.quit.as_str(), Some(sel!(quitMaille:))),
+        ] {
+            let entry: *mut AnyObject = match action {
+                Some(action) => {
+                    let entry: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+                    let entry: *mut AnyObject = msg_send![entry,
+                        initWithTitle: ns_string(label), action: action, keyEquivalent: empty];
+                    let _: () = msg_send![entry, setTarget: target];
+                    msg_send![entry, autorelease]
+                }
+                None => msg_send![class!(NSMenuItem), separatorItem],
+            };
+            let _: () = msg_send![menu, addItem: entry];
+        }
+        let _: () = msg_send![item, setMenu: menu];
+        let _: () = msg_send![menu, release];
+        ITEM.with(|i| i.set(item as usize));
+    }
+    true
+}
+
+/// Shows `count` beside the icon, in the menu bar's font with digits of one width so the
+/// icon doesn't shift as it changes; nothing beside it for zero. VoiceOver reads the
+/// number, and the tooltip says what it is.
+pub fn set_count(count: u32, unread: &str) {
+    let item = ITEM.with(Cell::get) as *mut AnyObject;
+    if item.is_null() {
+        return;
+    }
+    // SAFETY: main thread; the item retained by `install`, its button owned by it.
+    unsafe {
+        let button: *mut AnyObject = msg_send![item, button];
+        if button.is_null() {
+            return;
+        }
+        let label = crate::system::badge_label(count);
+        // NSImageOnly, or NSImageLeft with the number after the icon.
+        let position: usize = if label.is_empty() { 1 } else { 2 };
+        if !label.is_empty() {
+            let menu_bar: *mut AnyObject = msg_send![class!(NSFont), menuBarFontOfSize: 0.0f64];
+            let size: f64 = if menu_bar.is_null() {
+                13.
+            } else {
+                msg_send![menu_bar, pointSize]
+            };
+            // NSFontWeightRegular.
+            let font: *mut AnyObject =
+                msg_send![class!(NSFont), monospacedDigitSystemFontOfSize: size, weight: 0.0f64];
+            if !font.is_null() {
+                let _: () = msg_send![button, setFont: font];
+            }
+        }
+        let _: () = msg_send![button, setTitle: ns_string(&label)];
+        let _: () = msg_send![button, setImagePosition: position];
+        let tip = if label.is_empty() {
+            "Maille".to_string()
+        } else {
+            format!("Maille\n{unread}")
+        };
+        let _: () = msg_send![button, setToolTip: ns_string(&tip)];
+    }
+}
+
+/// Takes the icon out of the menu bar.
+pub fn remove() {
+    let item = ITEM.with(|i| i.replace(0)) as *mut AnyObject;
+    if item.is_null() {
+        return;
+    }
+    // SAFETY: main thread; the item retained by `install`.
+    unsafe {
+        let bar: *mut AnyObject = msg_send![class!(NSStatusBar), systemStatusBar];
+        let _: () = msg_send![bar, removeStatusItem: item];
+        let _: () = msg_send![item, release];
+    }
+}
+
+/// Every Mac has a menu bar.
+pub fn available() -> bool {
+    true
+}

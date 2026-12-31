@@ -1,0 +1,10 @@
+{
+  "name": "maille",
+  "version": "1.0.0",
+  "description": "Search, read and draft email in Maille from Claude Code. Maille must be installed; it asks before anything is sent.",
+  "author": { "name": "Maille", "url": "https://github.com/murathalacoglu-eng/maille" },
+  "homepage": "https://github.com/murathalacoglu-eng/maille",
+  "repository": "https://github.com/murathalacoglu-eng/maille",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["email", "mail", "gmail", "outlook", "imap"]
+}
