@@ -386,3 +386,28 @@ fn a_screen_reader_pressing_a_folded_message_opens_it() {
     let tree = A11yTree::of(cx);
     assert_eq!(tree.expect("Article", &earlier).expanded(), Some(true));
 }
+
+#[test]
+fn answer_group_keeps_all_three_actions_in_order_and_opens_reply_all() {
+    use gpui::{Modifiers, px, size};
+    let mut app = gpui::TestAppContext::single();
+    let (_one, maille, cx) = reading(&mut app);
+    for width in [1050., 1660.] {
+        cx.simulate_resize(size(px(width), px(840.)));
+        redraw(cx);
+        let [one, all, forward] =
+            ["answer-0", "answer-1", "answer-2"].map(|id| cx.debug_bounds(id).expect(id));
+        assert_eq!(one.top(), all.top());
+        assert_eq!(forward.top(), all.top());
+        assert!(one.right() <= all.left() && all.right() <= forward.left());
+        assert!(forward.right() <= px(width));
+        if width > 1500. {
+            assert!(all.size.width > px(64.), "label and icon");
+            cx.simulate_click(all.center(), Modifiers::none());
+            cx.run_until_parked();
+            maille.read_with(cx, |n, _| {
+                assert!(n.compose.is_some(), "Reply all opens a composer");
+            });
+        }
+    }
+}

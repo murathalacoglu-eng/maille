@@ -9,6 +9,43 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkingPolicy {
+    pub level: u8,
+    pub org: String,
+    pub labels: [String; 5],
+    pub inherit: bool,
+}
+
+impl Settings {
+    // Older installations have one policy. Keep it as the baseline until a
+    // particular sender's settings are edited, then keep a full independent copy.
+    pub fn marking_for(&self, account: &str) -> MarkingPolicy {
+        self.marking_accounts
+            .get(account)
+            .cloned()
+            .unwrap_or_else(|| MarkingPolicy {
+                level: self.classification,
+                org: self.classification_org.clone(),
+                labels: self.classification_labels.clone(),
+                inherit: self.classification_inherit,
+            })
+    }
+
+    pub fn edit_marking(&mut self, account: &str, edit: impl FnOnce(&mut MarkingPolicy)) {
+        let mut policy = self.marking_for(account);
+        edit(&mut policy);
+        if account.is_empty() {
+            self.classification = policy.level;
+            self.classification_org = policy.org;
+            self.classification_labels = policy.labels;
+            self.classification_inherit = policy.inherit;
+        } else {
+            self.marking_accounts.insert(account.to_owned(), policy);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -127,6 +164,10 @@ pub struct Settings {
     pub conversations: bool,
     /// The last few searches, newest first.
     pub recent_searches: Vec<String>,
+    /// Profile-wide autocomplete exclusions. Keep fingerprints, not another
+    /// list of addresses. A confirmed send clears the matching entries.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub dismissed_suggestions: std::collections::BTreeSet<String>,
     /// When an opened thread counts as read.
     pub mark_read: MarkRead,
     /// Space, at the bottom of a message, opens the next unread conversation (desktop app).
@@ -158,6 +199,8 @@ pub struct Settings {
     pub classification_org: String,
     pub classification_labels: [String; 5],
     pub classification_inherit: bool,
+    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub marking_accounts: std::collections::HashMap<String, MarkingPolicy>,
     /// Replies and forwards include the original message (folded behind •••).
     pub quote_replies: bool,
     /// A conversation is marked done once a reply to it, or a forward of it, has been
@@ -1573,6 +1616,7 @@ impl Default for Settings {
             subject_own_line: true,
             conversations: true,
             recent_searches: Vec::new(),
+            dismissed_suggestions: Default::default(),
             mark_read: MarkRead::Open,
             space_next_unread: false,
             attachments_above: false,
@@ -1586,6 +1630,7 @@ impl Default for Settings {
             classification_org: String::new(),
             classification_labels: Default::default(),
             classification_inherit: true,
+            marking_accounts: Default::default(),
             quote_replies: true,
             done_after_answer: false,
             attachment_reminder: true,
@@ -2557,6 +2602,7 @@ impl Settings {
     /// the other accounts' too).
     pub fn forget_signatures(&mut self, account: &str) {
         self.signatures.retain(|s| s.shared || s.account != account);
+        self.marking_accounts.remove(account);
         self.default_signature.remove(account);
         self.alias_signature.remove(account);
     }

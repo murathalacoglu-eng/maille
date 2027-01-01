@@ -456,7 +456,10 @@ pub use screen::{click_through, move_to, screen_point, screen_pointer};
 
 /// Color the native Windows title bar where supported. Restore system colors on theme changes.
 #[cfg(target_os = "windows")]
-pub fn office_caption(window: &gpui::Window, enabled: bool) {
+pub fn office_caption(window: &gpui::Window) {
+    let enabled = crate::integration::display_options()
+        .forced_colors
+        .is_none();
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
@@ -476,10 +479,10 @@ pub fn office_caption(window: &gpui::Window, enabled: bool) {
         return;
     }
     let hwnd = HWND(handle.hwnd.get() as *mut _);
-    // Native COLORREF stores the blue byte first. Older Windows versions ignore these attributes.
+    // COLORREF is 0x00BBGGRR. #DEE2F0 with dark #1E293B text.
     for (attribute, rgb) in [
-        (DWMWA_CAPTION_COLOR, 0x9a572b),
-        (DWMWA_TEXT_COLOR, 0xffffff),
+        (DWMWA_CAPTION_COLOR, 0xf0e2de),
+        (DWMWA_TEXT_COLOR, 0x3b291e),
     ] {
         let color = if enabled { rgb } else { DWMWA_COLOR_DEFAULT };
         // SAFETY: the live window owns hwnd and the DWORD remains valid throughout the call.

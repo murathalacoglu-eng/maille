@@ -11,6 +11,91 @@ use super::menus::{MENU_MARGIN, popup_shadows, remove_popup};
 use super::*;
 use gpui::{AnyWindowHandle, WeakEntity};
 
+pub(super) fn address_key(address: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(address.trim().to_lowercase().as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Maille {
+    /// Removing a suggestion never edits contacts, messages or recipient pills.
+    /// Also clear cached suggestions in any other open drafts.
+    pub(super) fn forget_suggestion(&mut self, address: &str, cx: &mut Context<Self>) {
+        let address = address.trim().to_lowercase();
+        if address.is_empty() {
+            return;
+        }
+        if self
+            .settings
+            .dismissed_suggestions
+            .insert(address_key(&address))
+        {
+            self.save_settings(cx);
+        }
+        self.forget_finder_person(&address);
+        let serials: Vec<_> = self.composers().map(|c| c.serial).collect();
+        for serial in serials {
+            self.on_serial(serial, cx, |n, _| {
+                let Some(c) = n.compose.as_mut() else { return };
+                let Some(s) = c.suggest.as_mut() else { return };
+                let current = s.people.get(s.selected).map(|p| p.address.clone());
+                s.people
+                    .retain(|p| p.address.trim().to_lowercase() != address);
+                if s.people.is_empty() {
+                    c.suggest = None;
+                } else {
+                    s.selected = s
+                        .people
+                        .iter()
+                        .position(|p| Some(&p.address) == current.as_ref())
+                        .unwrap_or_else(|| s.selected.min(s.people.len() - 1));
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn relearn_sent_recipients(&mut self, out: &mail::Outgoing, cx: &mut Context<Self>) {
+        let hidden = &mut self.settings.dismissed_suggestions;
+        if hidden.is_empty() {
+            return;
+        }
+        let before = hidden.len();
+        for field in [&out.to, &out.cc, &out.bcc] {
+            for address in mail::addresses(field).unwrap_or_default() {
+                hidden.remove(&address_key(&address));
+            }
+        }
+        if hidden.len() != before {
+            self.save_settings(cx);
+        }
+    }
+}
+
+/// Keep the delete action independent of selecting the containing option.
+pub(super) fn remove_button(t: &Theme, address: &str, index: usize) -> gpui::Stateful<Div> {
+    let hover = t.hover;
+    div()
+        .id(("forget-suggestion", index))
+        .debug_selector(move || format!("forget-suggestion-{index}"))
+        .role(gpui::Role::Button)
+        .labelled_tip(
+            t.dark,
+            t!("compose-remove-recipient-a11y", address = address),
+            "",
+        )
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(dp(24.))
+        .rounded(dp(5.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .press(t)
+        .child(icon("x", 15., t.text2))
+}
+
 /// The list's width.
 pub(super) const SUGGEST_WIDTH: f32 = 380.;
 /// Each suggestion's height.
@@ -305,11 +390,34 @@ impl Render for SuggestPopup {
                     div()
                         .flex_1()
                         .min_w(dp(0.))
-                        .child(short(p.label(), 44))
+                        .child(div().truncate().child(short(p.label(), 44)))
                         .when(!p.name.is_empty(), |d| {
-                            d.child(meta(short(&p.address, 50), t.text3))
+                            d.child(
+                                div()
+                                    .truncate()
+                                    .text_size(dp(12.))
+                                    .text_color(t.text3)
+                                    .child(short(&p.address, 50)),
+                            )
                         }),
                 )
+                .child({
+                    let remove = owner.clone();
+                    let address = p.address.clone();
+                    remove_button(&t, &address, i).on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let remove = remove.clone();
+                        let address = address.clone();
+                        cx.defer(move |cx| {
+                            remove
+                                .update(cx, |this, cx| this.forget_suggestion(&address, cx))
+                                .ok();
+                            composer_window
+                                .update(cx, |_, window, _| window.activate_window())
+                                .ok();
+                        });
+                    })
+                })
                 .on_click(move |_, _, cx| {
                     owner
                         .update(cx, |this, cx| this.accept_suggestion(Some(i), cx))

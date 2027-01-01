@@ -1069,5 +1069,6 @@ settings-marking-help = İletinin başında görünecek metinler. Bir alanı bo�
 
 settings-quick-folders = Hızlı klasörler
 settings-quick-folders-detail = Sık kullanılan klasörleri en üstte, arama kutusunu ileti listesinin üzerinde göster.
-settings-forest-sidebar = Orman görünümü
-settings-forest-sidebar-detail = Sol panelde koyu yeşil arka plan ve açık renkli simgeler kullan.
+settings-forest-sidebar = Menü arka planı
+settings-background-names = Orman|Alpler|Dalga|Şehir|Gece|Kumul|Prizma|Yaprak|Yaylar|Bambu|Grafit|Köpük|Kanyon|Yörünge|Zirve
+settings-forest-sidebar-detail = Sol menü için bir tasarım seçin veya kendi resminizi ekleyin. Resmin bir kopyası bu bilgisayarda saklanır.

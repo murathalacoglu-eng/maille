@@ -476,6 +476,11 @@ impl Maille {
         }
     }
 
+    /// The draft can be on another desk while the list has keyboard focus.
+    pub(super) fn mouse_swipes_rows(&self) -> bool {
+        self.swipes.mouse && self.composers().next().is_none()
+    }
+
     /// The mouse went down on a row (index and `row_id`), with Swipe with the mouse on.
     fn press_row(&mut self, under: (usize, usize), event: &gpui::MouseDownEvent) {
         let plain = !(event.modifiers.platform
@@ -483,10 +488,11 @@ impl Maille {
             || event.modifiers.control
             || event.modifiers.alt);
         // A modifier's click picks rows (or opens the menu): never a swipe.
-        self.swiping.press = (self.swipes.mouse && plain && !self.in_scheduled()).then(|| {
-            let (x, y) = (from_screen(event.position.x), from_screen(event.position.y));
-            (swipe::Press::down(x, y, Instant::now()), under)
-        });
+        self.swiping.press =
+            (self.mouse_swipes_rows() && plain && !self.in_scheduled()).then(|| {
+                let (x, y) = (from_screen(event.position.x), from_screen(event.position.y));
+                (swipe::Press::down(x, y, Instant::now()), under)
+            });
     }
 
     /// The window's own listeners for a press on a row: every move and the release, wherever
@@ -769,7 +775,7 @@ impl Maille {
         let key = row_id(mail, self.account_of(mail));
         // The box stays where the row is listed as the row slides in it: it says which row
         // is under the pointer, for the list's box to act on (`swipe_wheel`).
-        let mouse = self.swipes.mouse;
+        let mouse = self.mouse_swipes_rows();
         let press = move |this: &mut Self,
                           event: &gpui::MouseDownEvent,
                           _: &mut Window,

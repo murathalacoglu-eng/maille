@@ -1023,6 +1023,15 @@ impl Maille {
         self.finder_people.len() + self.finder_places.len()
     }
 
+    pub(super) fn forget_finder_person(&mut self, address: &str) {
+        let before = self.finder_people.len();
+        self.finder_people
+            .retain(|p| p.address.trim().to_lowercase() != address);
+        if before != self.finder_people.len() {
+            self.finder_sel = self.first_row();
+        }
+    }
+
     /// / or ⌘F: the search panel. None in a Space with no account yet: like its sidebar,
     /// which has no search field, it has nothing to search (never the Space left's account).
     pub(super) fn focus_search(&mut self, cx: &mut Context<Self>) {
@@ -2278,6 +2287,15 @@ impl Maille {
                                 }),
                         )
                         .when(self.finder_sel == i, |d| d.child(kbd(t, "↵")))
+                        .child({
+                            let remove = address.clone();
+                            super::suggest_popup::remove_button(t, &remove, k).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.forget_suggestion(&remove, cx);
+                                }),
+                            )
+                        })
                         .when(self.finder_complete.is_none(), |d| {
                             d.tooltip(tip(t.dark, t!("search-person-tip"), ""))
                         })

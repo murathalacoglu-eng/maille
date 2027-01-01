@@ -1079,6 +1079,9 @@ impl Maille {
             .position(|(_, c)| Some(c.serial) == serial);
         let error = match result {
             Ok(copy) => {
+                if !self.settings.dismissed_suggestions.is_empty() {
+                    self.relearn_sent_recipients(&job.mail().1, cx);
+                }
                 self.sends.retain(|j| !Arc::ptr_eq(j, &job));
                 let mut answered = None;
                 let mut conversation = None;

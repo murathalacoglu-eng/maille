@@ -251,3 +251,8 @@ files-saved = { $n ->
     [one] Saved 1 file to { $folder }.
    *[other] Saved { $n } files to { $folder }.
 }
+
+list-sort-date = By date
+list-sort-reverse = Reverse sort direction
+list-sort-newest = Newest on top
+list-sort-oldest = Oldest on top

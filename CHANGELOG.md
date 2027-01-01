@@ -1,5 +1,15 @@
 # Maille değişiklikleri
 
+## 0.2.1
+
+- Hızlı klasörler açıkken sol menü daraltıldığında hesap simgeleri, okunmamış sayıları, birleşik gelen kutusu ve ayarlar görünür kalır.
+- Ayarlar → Görünüm → Menü arka planı bölümünde 15 hazır tasarım ve kendi resminizi ekleme seçeneği var. PNG, JPEG, GIF ve WebP desteklenir. Dosya sınırı 10 MB. Maille küçültülmüş kopyayı bu bilgisayarda tutar. Kaldır, özgün dosyayı korur.
+- Windows başlık çubuğu desteklenen pencerelerde açık mavi (#DEE2F0). Yüksek karşıtlıkta sistem renkleri korunur.
+- İleti listesinin üstündeki Tümü ve Okunmamış sekmelerinin yanında tarih, gönderen, konu ve ek seçenekleri var. Ok sıralamayı tersine çevirir. Sıralama yüklenmiş iletilere uygulanır. Tarih başlıklarına tıklayarak grupları açıp kapatabilirsiniz.
+- Yanıtla, Tümünü Yanıtla ve İlet yan yana. Dar pencerelerde simgeler görünür. İletiler, yazma kartına veya ayrı yazma penceresine sürüklenerek özgün .eml dosyası biçiminde eklenebilir.
+- Önerinin yanındaki × adresi arama ve alıcı önerilerinden kaldırır. O adrese yeniden başarılı bir gönderim yapıldığında adres önerilere dönebilir. Kişiler ve eski iletiler silinmez.
+- Ayarlar → Yazma → Gizlilik derecesi bölümünde hesap seçerek kurum adını, beş açıklamayı ve yanıtlarda etiketin korunmasını ayrı ayrı düzenleyebilirsiniz. Daha önceki genel ayarlar her hesap için başlangıç değeri olarak kullanılır.
+
 ## 0.2.0
 
 - Windows’ta gelen kutusundan çöpe kadar 11 hedef sol panelin başında. Özel klasörler, etiketler ve diğer posta kutuları aşağıda. Daha önce gizlenen klasörler gizli kalır.

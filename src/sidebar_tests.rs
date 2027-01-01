@@ -864,3 +864,36 @@ fn quick_folders_fit_short_windows_and_classic_layout_restores_search() {
     let search = cx.debug_bounds("sidebar-search").expect("classic search");
     assert!(search.right() <= view.right());
 }
+
+#[test]
+fn compact_sidebar_keeps_account_switcher_and_reopens() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, ids, maille, cx) = launched_with(
+        &mut app,
+        &[
+            server_with("example@work.example", "w1"),
+            server_with("example@home.example", "h1"),
+        ],
+    );
+    cx.simulate_resize(gpui::size(px(1366.), px(768.)));
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.quick_folders = true;
+        m.sidebar_open = false;
+        m.sidebar_toggled = None;
+        cx.notify();
+    });
+    frames(cx, 3);
+    maille.read_with(cx, |m, _| assert!(!m.watching_edge));
+    let rail = cx.debug_bounds("compact-sidebar").unwrap();
+    let account = cx.debug_bounds("quick-account-1").unwrap();
+    assert!(rail.contains(&account.center()));
+    assert!(cx.debug_bounds("quick-folder-inbox").is_none());
+    assert!(cx.debug_bounds("sidebar-search").unwrap().left() >= rail.right());
+    cx.simulate_click(account.center(), Modifiers::none());
+    frames(cx, 3);
+    maille.read_with(cx, |m, _| assert_eq!(m.account_id, ids[1]));
+    let toggle = cx.debug_bounds("expand-sidebar").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    frames(cx, 3);
+    maille.read_with(cx, |m, _| assert!(m.sidebar_open));
+}

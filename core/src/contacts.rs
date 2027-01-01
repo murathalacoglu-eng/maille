@@ -297,6 +297,21 @@ pub fn rank_with<'a>(
     mine: &[String],
     present: &[String],
 ) -> Vec<Person> {
+    rank_allowed(token, from, saved, books, seen, mine, present, |_| true)
+}
+
+/// Apply the profile's exclusions after de-duplication and before the display
+/// limit, so a removed result leaves room for the next matching person.
+pub fn rank_allowed<'a>(
+    token: &str,
+    from: &str,
+    saved: Vec<crate::system_contacts::Match>,
+    books: impl IntoIterator<Item = (&'a str, &'a Contacts)>,
+    seen: impl IntoIterator<Item = &'a Person>,
+    mine: &[String],
+    present: &[String],
+    allowed: impl Fn(&str) -> bool,
+) -> Vec<Person> {
     let token = &fold(token);
     // By lowercase address: the person, their score, and whether a saved contact named them.
     let mut found: HashMap<String, (Person, f64, bool)> = HashMap::new();
@@ -339,7 +354,12 @@ pub fn rank_with<'a>(
         b.1.total_cmp(&a.1)
             .then_with(|| a.0.address.cmp(&b.0.address))
     });
-    found.into_iter().take(SHOWN).map(|(p, _, _)| p).collect()
+    found
+        .into_iter()
+        .map(|(p, _, _)| p)
+        .filter(|person| allowed(&person.address))
+        .take(SHOWN)
+        .collect()
 }
 
 /// A person a search field offers: who they are, the organisation their saved contact

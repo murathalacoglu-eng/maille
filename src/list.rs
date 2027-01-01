@@ -9,6 +9,9 @@ use crate::when::Age;
 use maille_core::settings::RowButton;
 use std::rc::Rc;
 
+#[path = "list_order.rs"]
+mod list_order;
+
 /// Pull-to-refresh distances, in points: where a release triggers a refresh, where the
 /// indicator rests while refreshing, and the distance the resistance is scaled to.
 pub(super) const PULL_TRIGGER: f32 = 64.;
@@ -910,7 +913,7 @@ impl Maille {
         }
         // The split, with the sidebar as it now is: docked (or on its way in), it takes its
         // room from the panes.
-        let docked = if self.sidebar_open { self.side_w() } else { 0. };
+        let docked = self.side_target();
         narrow.no_split = Narrow::at(width, docked).no_split;
         // The panel takes its room from the split too.
         let for_ask = ask > 0. && !narrow.no_split && width - docked - ask < LIST_MIN + READER_MIN;
@@ -988,7 +991,7 @@ impl Maille {
     /// `list_shown`, with the panel taking `ask` of the window.
     fn list_beside(&self, ask: f32) -> f32 {
         let window = self.frame.map_or(f32::MAX, |f| from_screen(f.size.width));
-        let side = if self.sidebar_open { self.side_w() } else { 0. };
+        let side = self.side_target();
         self.list_width
             .min(window - side - ask - READER_MIN)
             .max(LIST_MIN)
@@ -1235,7 +1238,13 @@ impl Maille {
             Some(_) => crate::theme::over(wash, t.surface),
             None => wash,
         };
-        let lit_ground = wash(t.selected);
+        let office = self.office_list();
+        let light = office && !t.dark && !t.heightened;
+        let lit_ground = if light {
+            crate::theme::c(0xcfe8f8, 1.)
+        } else {
+            wash(t.selected)
+        };
         let tints_on = self.color_rules_on();
         let hover = if tint.is_some() {
             wash(t.hover)
@@ -1384,7 +1393,7 @@ impl Maille {
         let extras = (extras as f32 * 7.4 / text.char_w()).ceil() as usize;
         // On one line, and across the window (no split), the paperclip (and an invitation's
         // calendar) is before the time, where it is seen at a glance and always has its room.
-        let by_time = text.one_line || self.list_wide();
+        let by_time = office || text.one_line || self.list_wide();
         let attached = Attached::of(m);
         let clip = attached.any() && by_time;
         let extras = extras
@@ -1453,7 +1462,9 @@ impl Maille {
                 (true, false) => FontWeight::SEMIBOLD,
                 (false, _) => FontWeight::NORMAL,
             })
-            .text_color(if selected || m.unread {
+            .text_color(if light && m.unread {
+                crate::theme::c(0x005a9e, 1.)
+            } else if selected || m.unread {
                 t.text
             } else if stand_out {
                 t.text3
@@ -1537,6 +1548,15 @@ impl Maille {
             cx,
         );
 
+        let time = if office
+            && m.timestamp_ms > 0
+            && matches!(m.age, Age::Yesterday | Age::ThisWeek | Age::LastWeek)
+        {
+            crate::when::millis(m.timestamp_ms, crate::when::WEEKDAY_TIME).into()
+        } else {
+            time
+        };
+
         // Its draft being saved: dimmed, and it does not open until the save is answered.
         let saving = self.draft_saving(m);
         let spoken = spoken.map(|(set, shown)| {
@@ -1569,6 +1589,7 @@ impl Maille {
         };
         div()
             .id(("row", row_id(m, self.account_of(m))))
+            .debug_selector(move || format!("mail-row-{i}"))
             // An option of the list for a screen reader: the row in words, where it is in
             // the list, and whether it is lit; the one the keyboard is on is announced as
             // focused while the window keeps its focus.
@@ -1602,7 +1623,33 @@ impl Maille {
             .gap(dp(ROW_PAD))
             .px(dp(ROW_PAD))
             .py(dp(text.pad))
-            .rounded(dp(ROW_RADIUS))
+            .rounded(dp(if office { 0. } else { ROW_RADIUS }))
+            .when(office, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(dp(1.))
+                        .bg(t.border),
+                )
+            })
+            .when(office && m.unread, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(dp(4.))
+                        .bg(if light {
+                            crate::theme::c(0x0067b8, 1.)
+                        } else {
+                            t.accent_text
+                        }),
+                )
+            })
             .when(!saving, |d| d.cursor_pointer())
             .when(saving, |d| {
                 d.cursor_default()
@@ -1656,6 +1703,10 @@ impl Maille {
                 }
             })
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                // Behind a floating compose dialog rows are drag sources only.
+                if this.desk_busy(None) && !this.compose_docked() {
+                    return;
+                }
                 // The release of a press that swiped it (Swipe with the mouse).
                 if this.swiping.swiped_by_mouse() {
                     return;
@@ -1664,18 +1715,17 @@ impl Maille {
             }))
             // Dragged onto the sidebar: the inbox, Done, Trash, Spam, Starred, Snoozed or a
             // label (`drag_threads.rs`). A click still opens it: a drag starts as it moves.
-            // Not with Swipe with the mouse on: pressing and moving swipes it instead.
+            // Dragging to an open draft takes precedence over mouse swipes.
             .when_some(
-                (!saving && !self.swipes.mouse)
+                (!saving && !self.mouse_swipes_rows())
                     .then(|| self.dragged_threads_with(i, t.dark, picked_threads))
                     .flatten(),
                 |d, dragged| {
                     let owner = cx.entity().downgrade();
                     d.on_drag(dragged, move |dragged, grab, window, cx| {
                         owner
-                            .update(cx, |this, _| {
-                                this.dragging_files = None;
-                                this.dragging_mail = Some(dragged.clone());
+                            .update(cx, |this, cx| {
+                                this.start_mail_drag(dragged, window, cx);
                             })
                             .ok();
                         crate::glide::start(dragged, grab, window, cx)
@@ -1688,7 +1738,7 @@ impl Maille {
                 row_id(m, self.account_of(m)) as u64,
             ))
             // The unread dot sits in the padding, so the avatar has the same space either side.
-            .when(m.unread, |d| {
+            .when(m.unread && !office, |d| {
                 let dot = if stand_out {
                     UNREAD_DOT_LARGE
                 } else {
@@ -1731,6 +1781,7 @@ impl Maille {
                             .h(dp(text.first))
                             .map(|d| {
                                 let name = div()
+                                    .when(office, |d| d.text_size(dp(15.)))
                                     .font_weight(match (m.unread, stand_out) {
                                         (true, true) => FontWeight::BOLD,
                                         (true, false) => FontWeight::SEMIBOLD,
@@ -1898,7 +1949,9 @@ impl Maille {
                                         })
                                         .child(mono(
                                             time,
-                                            if stand_out && m.unread {
+                                            if light && m.unread {
+                                                crate::theme::c(0x005a9e, 1.)
+                                            } else if stand_out && m.unread {
                                                 t.text2
                                             } else {
                                                 t.text3
@@ -2114,6 +2167,7 @@ impl Maille {
             .map(|pill| super::queue::pill_width(&pill.label(), cx));
         // Drafts has no filters (nothing in it is unread): its name is in their place.
         let drafts = self.in_drafts();
+        let office = self.office_list();
         let name = self.inbox_name();
         let name_w = 9. + 16. + 6. + word(&name) + 9.;
         if drafts {
@@ -2238,12 +2292,7 @@ impl Maille {
             .child(if self.list_fills() && !self.picked.is_empty() {
                 self.bulk_bar(t, self.list_w(), cx)
             } else {
-                // One row on the top line (y = 25): the filters, then Offline and Compose.
-                div()
-                    .id("list-header")
-                    .role(gpui::Role::Toolbar)
-                    .when(listening, |d| d.aria_label(self.inbox_name()))
-                    .accessibility_id("list-header")
+                let controls = div()
                     .flex()
                     .flex_none()
                     .items_center()
@@ -2277,7 +2326,16 @@ impl Maille {
                                 .when(!labels, |d| d.tooltip(tip(t.dark, name.clone(), ""))),
                         )
                     })
-                    .when(!drafts && !files, |d| {
+                    .when(office, |d| {
+                        let cursor = (self.pane == Pane::Sidebar && self.sidebar_cursor == 0)
+                            .then_some(SidebarRow::Search);
+                        d.child(div().flex_1().min_w(dp(0.)).child(self.search_field(
+                            t,
+                            cursor.as_ref(),
+                            cx,
+                        )))
+                    })
+                    .when(!office && !drafts && !files, |d| {
                         d.child(
                             div()
                                 .id("list-filters")
@@ -2390,7 +2448,7 @@ impl Maille {
                                 .child(anchor_for(&self.menu_anchors, Menu::Queue)),
                         )
                     })
-                    .when(!files, |d| {
+                    .when(!files && !office, |d| {
                         d.child(div().flex_1().min_w(dp(0.)).mx(dp(-HEADER_GAP / 2.)))
                     })
                     // Compose as the reading toolbar's actions are: its icon and word (just
@@ -2398,12 +2456,22 @@ impl Maille {
                     // as the rest of the bar's edges.
                     .when(!files, |d| {
                         d.child(self.compose_button(t, fit.compose != ComposeLook::Icon, cx))
-                    })
+                    });
+                div()
+                    .id("list-header")
+                    .role(gpui::Role::Toolbar)
+                    .when(listening, |d| d.aria_label(self.inbox_name()))
+                    .accessibility_id("list-header")
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .child(controls)
+                    .when(office, |d| d.child(self.order_bar(t, unread, cx)))
             })
             // While mail is checked, a thin line glides along the top of the list, on the
             // header's line (`LoadingLine`).
             .child(self.checking_line.view(t, "checking-mail"))
-            .when(self.sidebar_prefs.quick_folders, |d| {
+            .when(self.sidebar_prefs.quick_folders && !office, |d| {
                 let cursor = (self.pane == Pane::Sidebar && self.sidebar_cursor == 0)
                     .then_some(SidebarRow::Search);
                 d.child(
@@ -2495,7 +2563,12 @@ impl Maille {
         let lines = self.look.separation == Separation::Lines;
         // A date's heading, `spoken` (its slot) as a heading for a screen reader; the copy
         // pinned at the top is not.
+        let office = self.office_list();
+        let folded_dates = self.folded_dates.clone();
+        let owner = cx.entity().downgrade();
         let group = |age: Age, spoken: Option<usize>| {
+            let closed = folded_dates.contains(&age);
+            let owner = owner.clone();
             div()
                 .id(("list-heading", spoken.unwrap_or(usize::MAX)))
                 .when(spoken.is_some(), |d| {
@@ -2509,11 +2582,51 @@ impl Maille {
                 .flex_none()
                 .items_center()
                 .h(dp(HEADER_H))
-                .pl(dp(14.))
-                .pt(dp(14.))
-                .pb(dp(6.))
-                .child(overline(age.heading(), t.faint).flex_none())
-                .when(lines, |d| d.child(line_beside_heading(t)))
+                .when(!office, |d| {
+                    d.pl(dp(14.))
+                        .pt(dp(14.))
+                        .pb(dp(6.))
+                        .child(overline(age.heading(), t.faint).flex_none())
+                        .when(lines, |d| d.child(line_beside_heading(t)))
+                })
+                .when(office, |d| {
+                    let title = match age {
+                        Age::Today => t!("date-today"),
+                        Age::Yesterday => t!("date-yesterday"),
+                        Age::ThisWeek => t!("date-this-week"),
+                        Age::LastWeek => t!("date-last-week"),
+                        _ => age.heading().into(),
+                    };
+                    d.aria_expanded(!closed)
+                        .cursor_pointer()
+                        .pl(dp(8.))
+                        .gap(dp(8.))
+                        .bg(if t.dark || t.heightened {
+                            t.raised
+                        } else {
+                            crate::theme::c(0xefefef, 1.)
+                        })
+                        .border_t_1()
+                        .border_b_1()
+                        .border_color(t.border)
+                        .text_size(dp(12.))
+                        .text_color(t.text2)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(icon(if closed { "next" } else { "down" }, 14., t.text2))
+                        .child(title)
+                        .on_click(move |_, _, cx| {
+                            owner
+                                .update(cx, |n, cx| {
+                                    if closed {
+                                        n.folded_dates.retain(|a| *a != age);
+                                    } else {
+                                        n.folded_dates.push(age);
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                        })
+                })
         };
         // The group scrolled past stays pinned at the top until the next heading pushes it
         // out of view.
@@ -2878,7 +2991,10 @@ impl Maille {
 
     /// The list's entries for the `visible` rows, a group's conversations as one.
     pub(super) fn list_slots(&self, visible: &[usize]) -> Vec<Slot> {
-        let slots = self.grouped_slots(visible);
+        let mut slots = self.grouped_slots(visible);
+        if !self.folded_dates.is_empty() {
+            slots.retain(|slot| slot.mail().is_none_or(|i| !self.date_hidden(i)));
+        }
         if self.look.hide_row_notes {
             return slots;
         }
@@ -2923,13 +3039,18 @@ impl Maille {
         slots
     }
 
+    fn order_mode(&self) -> Option<bool> {
+        self.office_list()
+            .then_some(self.sidebar_prefs.sort == crate::sidebar_prefs::ListSort::Date)
+    }
+
     /// The list's entries with each of `rows` a row of its own.
     fn row_slots(&self, visible: &[usize]) -> Vec<Slot> {
         if self.in_sections() {
             let senders = self
                 .shows_new_senders()
                 .then(|| super::new_senders::height(self.new_sender_count()));
-            return sectioned(
+            return sectioned_in_order(
                 visible
                     .iter()
                     .map(|&i| (i, self.section_at(i), self.mails[i].age)),
@@ -2937,11 +3058,13 @@ impl Maille {
                 self.has_starred_section(),
                 |section| self.folded_away(section),
                 self.more_to_list(),
+                self.order_mode(),
             );
         }
-        let mut slots = slots(
+        let mut slots = ordered_slots(
             visible.iter().map(|&i| (i, self.mails[i].age)),
             self.more_to_list(),
+            self.order_mode(),
         );
         // Scheduled is ahead in time, soonest first: no groups over it. Nor over
         // Gatekeeper's, which are as the inbox's section has them.
@@ -4292,11 +4415,23 @@ impl Slot {
 /// The list's entries for these rows (each with how old it is): each group, newest first,
 /// under its heading, and two placeholders when more is coming.
 pub(super) fn slots(rows: impl Iterator<Item = (usize, Age)>, more: bool) -> Vec<Slot> {
+    ordered_slots(rows, more, None)
+}
+
+// None keeps the classic order. In the sortable list the model already
+// supplies the order for the mouse, keyboard and grouped sender rows alike.
+fn ordered_slots(
+    rows: impl Iterator<Item = (usize, Age)>,
+    more: bool,
+    dates: Option<bool>,
+) -> Vec<Slot> {
     let mut rows: Vec<_> = rows.collect();
-    rows.sort_by_key(|(_, age)| age.rank());
+    if dates.is_none() {
+        rows.sort_by_key(|(_, age)| age.rank());
+    }
     let mut slots = Vec::new();
     for (k, &(i, age)) in rows.iter().enumerate() {
-        if k == 0 || rows[k - 1].1 != age {
+        if dates != Some(false) && (k == 0 || rows[k - 1].1 != age) {
             slots.push(Slot::Header(age));
         }
         slots.push(Slot::Row(i));
@@ -4310,12 +4445,24 @@ pub(super) fn slots(rows: impl Iterator<Item = (usize, Age)>, more: bool) -> Vec
 /// An inbox's sections, each under its heading: the new senders (`senders`, their height)
 /// while someone waits, the starred rows, newest first, with Starred first (`starred`),
 /// then the rest in their groups (`slots`). Nothing under a folded one's heading.
+#[cfg(test)]
 pub(super) fn sectioned(
     rows: impl Iterator<Item = (usize, Section, Age)>,
     senders: Option<f32>,
     starred: bool,
     folded: impl Fn(Section) -> bool,
     more: bool,
+) -> Vec<Slot> {
+    sectioned_in_order(rows, senders, starred, folded, more, None)
+}
+
+fn sectioned_in_order(
+    rows: impl Iterator<Item = (usize, Section, Age)>,
+    senders: Option<f32>,
+    starred: bool,
+    folded: impl Fn(Section) -> bool,
+    more: bool,
+    dates: Option<bool>,
 ) -> Vec<Slot> {
     let (first, rest): (Vec<_>, Vec<_>) =
         rows.partition(|&(_, section, _)| section == Section::Starred);
@@ -4334,7 +4481,11 @@ pub(super) fn sectioned(
     }
     out.push(Slot::Section(Section::Rest));
     if !folded(Section::Rest) {
-        out.extend(slots(rest.into_iter().map(|(i, _, age)| (i, age)), more));
+        out.extend(ordered_slots(
+            rest.into_iter().map(|(i, _, age)| (i, age)),
+            more,
+            dates,
+        ));
     }
     out
 }

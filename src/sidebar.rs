@@ -45,6 +45,230 @@ impl Maille {
         })
     }
 
+    pub(super) fn rail_width(&self) -> f32 {
+        if self.sidebar_prefs.quick_folders {
+            56.
+        } else {
+            0.
+        }
+    }
+
+    pub(super) fn side_target(&self) -> f32 {
+        if self.sidebar_open {
+            self.side_w()
+        } else {
+            self.rail_width()
+        }
+    }
+
+    fn account_rail(&self, t: &Theme, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let every_shown = self.mailbox.is_every() && self.smart_shown().is_none();
+        div()
+            .id("quick-accounts")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(dp(width))
+            .pb(dp(6.))
+            .pt(dp(search_clear()))
+            .flex_shrink(1.)
+            .min_h(dp(0.))
+            .gap(dp(6.))
+            .items_center()
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .id("quick-all")
+                    .role(gpui::Role::Button)
+                    .debug_selector(|| "quick-all".into())
+                    .labelled_tip(t.dark, t!("sidebar-all-inboxes"), "")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(dp(38.))
+                    .rounded(dp(10.))
+                    .cursor_pointer()
+                    .when(every_shown, |d| d.bg(t.selected))
+                    .press(t)
+                    .child(icon("inbox", 23., t.text))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.select_mailbox(View::ALL_INBOXES, cx)),
+                    ),
+            )
+            .children(
+                self.settings
+                    .space_accounts()
+                    .enumerate()
+                    .map(|(i, account)| {
+                        let id = account.id.clone();
+                        let shown = !every_shown && id == self.account_id;
+                        let n = self.account_row_unread(&id);
+                        let hover = t.hover;
+                        div()
+                            .id(("quick-account", i))
+                            .role(gpui::Role::Button)
+                            .debug_selector(move || format!("quick-account-{i}"))
+                            .labelled_tip(t.dark, account.email.clone(), "")
+                            .relative()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(dp(38.))
+                            .rounded(dp(10.))
+                            .cursor_pointer()
+                            .when(shown, |d| d.border_2().border_color(t.text))
+                            .when(!shown, |d| d.hover(move |s| s.bg(hover)))
+                            .press(t)
+                            .child(super::menus::ringed_face(
+                                &crate::data::account_initials(account),
+                                &account.email,
+                                self.photos.get(&id),
+                                28.,
+                                self.account_ring(&id),
+                            ))
+                            .when(n > 0, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(dp(-2.))
+                                        .right(dp(-2.))
+                                        .bg(crate::theme::c(0x075fc8, 1.))
+                                        .text_color(crate::theme::c(0xffffff, 1.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(dp(10.))
+                                        .line_height(dp(14.))
+                                        .rounded(dp(8.))
+                                        .px(dp(4.))
+                                        .child(if n > 99 {
+                                            "99+".to_string()
+                                        } else {
+                                            n.to_string()
+                                        }),
+                                )
+                            })
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.show_account(id.clone(), cx)
+                                }),
+                            )
+                    }),
+            )
+    }
+
+    fn sidebar_art(&self, width: f32) -> Div {
+        let design = self.sidebar_prefs.design();
+        let layer = div().absolute().inset_0().overflow_hidden();
+        if self.sidebar_prefs.custom
+            && let Some(image) = self.sidebar_image.clone()
+        {
+            return layer
+                .child(
+                    gpui::img(image)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Cover),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(crate::theme::c(0x020b14, 0.65)),
+                );
+        }
+        let size = width.max(258.);
+        layer.child(
+            gpui::svg()
+                .path(design.path)
+                .absolute()
+                .bottom_0()
+                .left(dp((width - size) / 2.))
+                .w(dp(size))
+                .h(dp(size * 2.))
+                .text_color(crate::theme::c(design.ink, 0.9)),
+        )
+    }
+
+    pub(super) fn compact_sidebar(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = &self.sidebar_tinted(theme);
+        let width = self.rail_width();
+        let btn = |name: &str| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(dp(34.))
+                .rounded(dp(8.))
+                .cursor_pointer()
+                .child(icon(name, 19., t.text))
+        };
+        div()
+            .id("compact-sidebar")
+            .debug_selector(|| "compact-sidebar".into())
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .w(dp(width))
+            .h_full()
+            .bg(t.sidebar)
+            .when(self.sidebar_prefs.forest_sidebar && !t.heightened, |d| {
+                d.child(self.sidebar_art(width))
+            })
+            .pt(dp(if cfg!(target_os = "macos") { 48. } else { 6. }))
+            .child(
+                btn("sidebar")
+                    .id("toggle-sidebar")
+                    .debug_selector(|| "expand-sidebar".into())
+                    .role(gpui::Role::Button)
+                    .aria_expanded(false)
+                    .labelled_tip(
+                        t.dark,
+                        t!("sidebar-toggle"),
+                        crate::shortcuts::label("toggle-sidebar"),
+                    )
+                    .bg(t.selected)
+                    .press(t)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_h(dp(0.))
+                    .flex_1()
+                    .child(self.account_rail(t, width, cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .py(dp(8.))
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(
+                        btn("settings")
+                            .id("rail-settings")
+                            .role(gpui::Role::Button)
+                            .labelled_tip(
+                                t.dark,
+                                t!("sidebar-settings"),
+                                crate::shortcuts::label("settings"),
+                            )
+                            .press(t)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.open_shown_account_settings(cx)),
+                            ),
+                    ),
+            )
+    }
+
     /// The sidebar's width now (dragged, kept in the settings).
     pub(super) fn side_w(&self) -> f32 {
         self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
@@ -879,6 +1103,9 @@ impl Maille {
                 inset: 0.,
             });
         }
+        if self.rail_width() > 0. {
+            return None;
+        }
         let shown = self.peek.progress(ahead);
         (shown > 0.).then_some(SidebarPlace {
             x: FLOAT_INSET - (self.side_w() + 2. * FLOAT_INSET) * (1. - shown),
@@ -901,9 +1128,11 @@ impl Maille {
         {
             Some(elapsed) if elapsed < PANEL_SLIDE_SECONDS => {
                 let from = 1. - to;
-                self.side_w() * (from + (to - from) * panel_ease(elapsed / PANEL_SLIDE_SECONDS))
+                self.rail_width()
+                    + (self.side_w() - self.rail_width())
+                        * (from + (to - from) * panel_ease(elapsed / PANEL_SLIDE_SECONDS))
             }
-            _ => self.side_w() * to,
+            _ => self.side_target(),
         }
     }
 
@@ -924,7 +1153,7 @@ impl Maille {
 
     /// While the sidebar is hidden, follows the pointer to bring it in and send it away.
     pub(super) fn watch_edge(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.sidebar_open || self.watching_edge {
+        if self.sidebar_open || self.watching_edge || self.rail_width() > 0. {
             return;
         }
         self.watching_edge = true;
@@ -951,7 +1180,7 @@ impl Maille {
 
     /// One look at the pointer. Returns when to take the next, or `None` when done.
     fn look_at_edge(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Duration> {
-        if self.sidebar_open {
+        if self.sidebar_open || self.rail_width() > 0. {
             self.watching_edge = false;
             return None;
         }
@@ -1630,13 +1859,14 @@ impl Maille {
         };
         if self.sidebar_prefs.forest_sidebar && !t.heightened {
             let mut forest = Theme::of(true);
-            forest.sidebar = crate::theme::c(0x082622, 1.);
+            let design = self.sidebar_prefs.design();
+            forest.sidebar = crate::theme::c(design.base, 1.);
             forest.side_text =
                 [0xffffff, 0xf2faf7, 0xc3ded5, 0xa3c7bf].map(|v| crate::theme::c(v, 1.));
             forest.violet = crate::theme::c(0x93d9ff, 1.);
             forest.accent_text = forest.violet;
             forest.focus = forest.violet;
-            forest.selected = crate::theme::c(0x28645a, 1.);
+            forest.selected = crate::theme::c(design.selected, 1.);
             return forest.in_sidebar();
         }
         tinted.in_sidebar()
@@ -2906,108 +3136,20 @@ impl Maille {
             })
             .child(crate::scrollbars::bar(t, &self.sidebar_scroll))
             .into_any_element();
-        let page =
-            if many && bar.quick && !self.in_empty_space() {
-                // Independent vertical scrolling keeps the account switcher in reach
-                // even when the folder tree contains thousands of labels.
-                let rail =
-                    div()
-                        .id("quick-accounts")
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .w(dp(46.))
-                        .pb(dp(6.))
-                        .pt(dp(search_clear()))
-                        .gap(dp(6.))
-                        .items_center()
-                        .overflow_y_scroll()
-                        .border_r_1()
-                        .border_color(t.border)
-                        .child(
-                            div()
-                                .id("quick-all")
-                                .role(gpui::Role::Button)
-                                .debug_selector(|| "quick-all".into())
-                                .labelled_tip(t.dark, t!("sidebar-all-inboxes"), "")
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .size(dp(38.))
-                                .rounded(dp(10.))
-                                .cursor_pointer()
-                                .when(every_shown, |d| d.bg(t.selected))
-                                .press(t)
-                                .child(icon("inbox", 23., t.text))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.select_mailbox(View::ALL_INBOXES, cx)
-                                })),
-                        )
-                        .children(self.settings.space_accounts().enumerate().map(
-                            |(i, account)| {
-                                let id = account.id.clone();
-                                let shown = !every_shown && id == self.account_id;
-                                let n = row_unread(&id);
-                                let hover = t.hover;
-                                div()
-                                    .id(("quick-account", i))
-                                    .role(gpui::Role::Button)
-                                    .debug_selector(move || format!("quick-account-{i}"))
-                                    .labelled_tip(t.dark, account.email.clone(), "")
-                                    .relative()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(dp(38.))
-                                    .rounded(dp(10.))
-                                    .cursor_pointer()
-                                    .when(shown, |d| d.border_2().border_color(t.text))
-                                    .when(!shown, |d| d.hover(move |s| s.bg(hover)))
-                                    .press(t)
-                                    .child(super::menus::ringed_face(
-                                        &crate::data::account_initials(account),
-                                        &account.email,
-                                        self.photos.get(&id),
-                                        28.,
-                                        self.account_ring(&id),
-                                    ))
-                                    .when(n > 0, |d| {
-                                        d.child(
-                                            div()
-                                                .absolute()
-                                                .top(dp(-2.))
-                                                .right(dp(-2.))
-                                                .bg(crate::theme::c(0x075fc8, 1.))
-                                                .text_color(crate::theme::c(0xffffff, 1.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_size(dp(10.))
-                                                .line_height(dp(14.))
-                                                .rounded(dp(8.))
-                                                .px(dp(4.))
-                                                .child(if n > 99 {
-                                                    "99+".to_string()
-                                                } else {
-                                                    n.to_string()
-                                                }),
-                                        )
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.show_account(id.clone(), cx)
-                                    }))
-                            },
-                        ));
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(dp(0.))
-                    .child(rail)
-                    .child(div().flex().flex_col().flex_1().min_w(dp(0.)).child(page))
-                    .into_any_element()
-            } else {
-                page
-            };
+        let page = if many && bar.quick && !self.in_empty_space() {
+            // Independent vertical scrolling keeps the account switcher in reach
+            // even when the folder tree contains thousands of labels.
+            let rail = self.account_rail(t, 46., cx);
+            div()
+                .flex()
+                .flex_1()
+                .min_h(dp(0.))
+                .child(rail)
+                .child(div().flex().flex_col().flex_1().min_w(dp(0.)).child(page))
+                .into_any_element()
+        } else {
+            page
+        };
         (page, cursor)
     }
 
@@ -3372,17 +3514,7 @@ impl Maille {
             })
             .when(!self.sidebar_prefs.forest_sidebar, |d| d.children(glass))
             .when(self.sidebar_prefs.forest_sidebar && !t.heightened, |d| {
-                d.relative().child(
-                    div().absolute().size_full().overflow_hidden().child(
-                        gpui::svg()
-                            .path("icons/pine-hills.svg")
-                            .absolute()
-                            .bottom(dp(0.))
-                            .w(dp(self.side_w()))
-                            .h(dp(self.side_w() * 2.))
-                            .text_color(crate::theme::c(0x000e13, 0.9)),
-                    ),
-                )
+                d.relative().child(self.sidebar_art(self.side_w()))
             })
             // Its own text colour (custom colours can give the sidebar one).
             .text_color(t.text)

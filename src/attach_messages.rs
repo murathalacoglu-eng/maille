@@ -56,19 +56,177 @@ fn fits(used: u64, files: &[mail::OutgoingFile]) -> bool {
         <= mail::ATTACHMENT_LIMIT
 }
 
+/// Which window actually receives a mail drag. A different app over a folder
+/// must never let the folder behind it consume the same release.
+enum Destination {
+    Main,
+    Composer(u64),
+    Elsewhere,
+}
+
+#[cfg(all(windows, not(test)))]
+mod native {
+    use super::*;
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetForegroundWindow, HWND_TOP, IsIconic, IsWindowVisible,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WindowFromPoint,
+    };
+
+    fn hwnd(handle: gpui::AnyWindowHandle, cx: &mut App) -> Option<HWND> {
+        handle
+            .update(cx, |_, window, _| crate::popup::hwnd(window))
+            .ok()
+            .flatten()
+    }
+
+    // Clicking the list brings its window ahead of a detached draft. Raise
+    // only visible Maille draft windows, leaving mouse capture on the list.
+    pub(super) fn show_drafts(owner: &Maille, source: &Window, cx: &mut App) {
+        let Some(main) = crate::popup::hwnd(source) else {
+            return;
+        };
+        let mut desks = owner.composers_in_windows();
+        desks.sort_by_key(|(_, serial)| *serial);
+        for (handle, _) in desks {
+            let Some(target) = hwnd(handle, cx) else {
+                continue;
+            };
+            // SAFETY: the handles are borrowed from our own live GPUI windows on the UI thread.
+            unsafe {
+                if GetForegroundWindow() == main
+                    && IsWindowVisible(target).as_bool()
+                    && !IsIconic(target).as_bool()
+                {
+                    let _ = SetWindowPos(
+                        target,
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn target(
+        owner: &Maille,
+        window: &Window,
+        at: gpui::Point<gpui::Pixels>,
+        cx: &mut App,
+    ) -> Destination {
+        let Some(main) = crate::popup::hwnd(window) else {
+            return Destination::Main;
+        };
+        let physical = |p: gpui::Pixels| (f32::from(p) * window.scale_factor()).round() as i32;
+        let mut point = POINT {
+            x: physical(at.x),
+            y: physical(at.y),
+        };
+        // SAFETY: the point is local to this live window. Use physical screen
+        // coordinates across monitors, and follow WebView2 child windows up to their root.
+        let root = unsafe {
+            if !ClientToScreen(main, &mut point).as_bool() {
+                return Destination::Elsewhere;
+            }
+            GetAncestor(WindowFromPoint(point), GA_ROOT)
+        };
+        if root == main {
+            return Destination::Main;
+        }
+        for (handle, serial) in owner.composers_in_windows() {
+            if hwnd(handle, cx) == Some(root) {
+                return Destination::Composer(serial);
+            }
+        }
+        Destination::Elsewhere
+    }
+}
+
 impl Maille {
-    pub(super) fn drop_mail_in_window(
+    pub(super) fn start_mail_drag(
         &mut self,
         dragged: &DraggedThreads,
+        _window: &Window,
+        _cx: &mut Context<Self>,
+    ) {
+        self.dragging_files = None;
+        self.dragging_mail = Some(dragged.clone());
+        #[cfg(all(windows, not(test)))]
+        native::show_drafts(self, _window, _cx);
+    }
+
+    fn mail_destination(
+        &self,
         window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let at = window.bounds().origin + window.mouse_position();
-        let Some((_, serial)) = self.composer_at(at, cx) else {
-            return false;
+        at: gpui::Point<gpui::Pixels>,
+        cx: &mut App,
+    ) -> Destination {
+        #[cfg(all(windows, not(test)))]
+        let target = native::target(self, window, at, cx);
+        #[cfg(any(not(windows), test))]
+        let target = match self.composer_at(window.bounds().origin + at, cx) {
+            Some((_, serial)) => Destination::Composer(serial),
+            None if gpui::Bounds::new(gpui::point(px(0.), px(0.)), window.viewport_size())
+                .contains(&at) =>
+            {
+                Destination::Main
+            }
+            None => Destination::Elsewhere,
         };
-        self.attach_messages(dragged, serial, cx);
-        true
+        if matches!(target, Destination::Main)
+            && let Some(serial) = self.desk_serial(None)
+            && let Some(card) = self.composers().find(|c| c.serial == serial)
+            && card
+                .mail_drop_rect
+                .get()
+                .is_some_and(|rect| rect.contains(&at))
+        {
+            return Destination::Composer(serial);
+        }
+        target
+    }
+
+    /// The list owns mouse capture even beyond the client area. Handle release
+    /// before a covered sidebar row or the native editor can swallow the drop.
+    pub(super) fn mail_drag_release(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let owner = cx.entity().downgrade();
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let owner = owner.clone();
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Capture
+                        || event.button != gpui::MouseButton::Left
+                        || !cx.has_active_drag()
+                    {
+                        return;
+                    }
+                    owner
+                        .update(cx, |this, cx| {
+                            let Some(dragged) = this.dragging_mail.take() else {
+                                return;
+                            };
+                            let target = this.mail_destination(window, event.position, cx);
+                            if matches!(target, Destination::Main) {
+                                return; // Sidebar drops are still handled by the original folder.
+                            }
+                            cx.stop_active_drag(window);
+                            cx.stop_propagation();
+                            if let Destination::Composer(serial) = target {
+                                this.attach_messages(&dragged, serial, cx);
+                            }
+                        })
+                        .ok();
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     fn originals(&self, dragged: &DraggedThreads) -> Option<Vec<Original>> {

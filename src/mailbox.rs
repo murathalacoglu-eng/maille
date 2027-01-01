@@ -279,6 +279,8 @@ impl Maille {
 
     /// Switches the list to another mailbox.
     pub(super) fn select_mailbox(&mut self, view: View, cx: &mut Context<Self>) {
+        self.sort_menu = false;
+        self.folded_dates.clear();
         self.switch_mailbox(view, false, cx);
     }
 

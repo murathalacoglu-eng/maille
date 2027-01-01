@@ -5180,6 +5180,9 @@ fn the_hidden_sidebar_follows_the_pointer_only_while_the_window_is_active() {
     let (_one, _, maille, cx) = launched_with(&mut app, &[server_with("me@work.example", "w1")]);
     cx.update(|window, _| window.activate_window());
     maille.update(cx, |maille, cx| {
+        // Classic mode hides everything. Quick folders keep a clickable rail
+        // and deliberately do not start the edge watcher (sidebar_tests).
+        maille.sidebar_prefs.quick_folders = false;
         maille.sidebar_open = false;
         cx.notify();
     });

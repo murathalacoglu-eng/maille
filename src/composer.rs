@@ -128,6 +128,7 @@ pub(super) struct Composer {
     pub(super) forgot: Option<(String, Option<i64>)>,
     // None means no decision yet. Some(0) is an explicit unmarked message.
     marking: Option<u8>,
+    marking_policy: Option<(String, crate::settings::MarkingPolicy)>,
     marking_org: String,
     marking_labels: crate::classification::Labels,
     marking_question: Option<MarkingQuestion>,
@@ -248,6 +249,8 @@ pub(super) struct Composer {
     /// Where the docked composer was last drawn, for the Send later menu to open by its
     /// button.
     pub(super) dock_rect: std::rc::Rc<std::cell::Cell<Option<Area>>>,
+    /// Visible area of the whole card, including the native editor.
+    pub(super) mail_drop_rect: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// How wide its row of buttons was last drawn (0 before it is): Send later's and
     /// Send's shortcuts show only when they fit (`foot_needs`).
     pub(super) foot_width: std::rc::Rc<std::cell::Cell<f32>>,
@@ -1560,10 +1563,9 @@ impl Maille {
             format: [false; 8],
             forgot: None,
             marking: None,
-            marking_org: self.settings.classification_org.clone(),
-            marking_labels: crate::classification::Labels::new(
-                &self.settings.classification_labels,
-            ),
+            marking_policy: None,
+            marking_org: String::new(),
+            marking_labels: Default::default(),
             marking_question: None,
             attaching_messages: 0,
             attach_checked: false,
@@ -1590,6 +1592,7 @@ impl Maille {
             writes: None,
             reveal: Default::default(),
             dock_rect: Default::default(),
+            mail_drop_rect: Default::default(),
             foot_width: Default::default(),
             dock_column: Default::default(),
             position: None,
@@ -1650,6 +1653,8 @@ impl Maille {
             _subscriptions: vec![s1, s2, s3, s4, s5],
         };
         let mut focus = composer.to.read(cx).focus_handle(cx);
+        let policy = composer.sync_marking(&self.account_id, &self.settings);
+        let inherit = policy.level > 0 && policy.inherit;
         // An answer to mail that came encrypted goes encrypted, as it came.
         let answers_encrypted = (kind != ComposeKind::New)
             .then_some(source.as_ref())
@@ -1673,7 +1678,7 @@ impl Maille {
                     .unwrap_or_else(|| self.account_id.clone());
                 (account, thread)
             });
-            if self.settings.classification > 0 && self.settings.classification_inherit {
+            if inherit {
                 composer.marking = self.inherit_marking(&source, &composer.marking_labels);
             }
             self.fill_answer(&mut composer, kind, &source, cx);
@@ -4046,22 +4051,24 @@ impl Maille {
         // Always Bcc's included or taken out.
         composer.keep_draft = true;
         let mut draft = draft;
-        if self.settings.classification > 0 {
+        if account.is_some() {
+            composer.account = account;
+        }
+        let policy = composer.sync_marking(&self.account_id, &self.settings);
+        let inherit = policy.inherit;
+        if policy.level > 0 {
             let labels = &composer.marking_labels;
             let previous = crate::classification::restore(labels, &mut draft.body, &mut draft.html);
             let inherited = draft
                 .quoted
                 .as_deref()
-                .filter(|_| self.settings.classification_inherit)
+                .filter(|_| inherit)
                 .and_then(|text| labels.detect(text));
             composer.marking = previous.or(inherited);
         }
         let added = std::mem::take(&mut composer.always_bcc);
         composer.chips[2].retain(|c| !added.iter().any(|a| a.eq_ignore_ascii_case(c)));
         composer.show_cc = false;
-        if account.is_some() {
-            composer.account = account;
-        }
         // From one of the account's aliases, as it was saved; its own address otherwise
         // (or when the alias has gone from Settings since).
         let home = composer
@@ -5774,7 +5781,17 @@ impl Maille {
             .flat_map(|mail| mail.cast.senders.iter().chain(&mail.cast.recipients));
         // Apple Contacts, while it is on: they count for more and give the name shown.
         let saved = crate::system_contacts::matches(token, crate::contacts::SHOWN * 4);
-        crate::contacts::rank_with(token, &from, saved, books, seen, &mine, present)
+        let hidden = &self.settings.dismissed_suggestions;
+        crate::contacts::rank_allowed(
+            token,
+            &from,
+            saved,
+            books,
+            seen,
+            &mine,
+            present,
+            |address| hidden.is_empty() || !hidden.contains(&suggest_popup::address_key(address)),
+        )
     }
 
     /// Puts the chosen suggestion in place of what was being typed.
@@ -6704,6 +6721,7 @@ impl Maille {
         self.apply_always_bcc(&mut composer, &id, cx);
         let composer = self.compose.insert(composer);
         composer.account = Some(id.clone());
+        composer.sync_marking(&self.account_id, &self.settings);
         // The new account's certificate and what its mail asks for.
         composer.protection = protection;
         if composer.from != alias {
@@ -7726,6 +7744,13 @@ impl Maille {
         };
         let card = div()
             .id("compose-card")
+            .debug_selector(|| "compose-card".into())
+            .child(gpui::canvas({
+                let rect = composer.mail_drop_rect.clone();
+                move |bounds, window, _| {
+                    rect.set(Some(bounds.intersect(&window.content_mask().bounds)));
+                }
+            }, |_, _, _, _| {}).absolute().size_full())
             .role(if full || docked {
                 gpui::Role::Region
             } else {
@@ -9518,11 +9543,39 @@ impl Maille {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.release_composer(cx)),
             )
-            // The mail behind stays readable and scrolls, as over a message window; in the
-            // main window nothing else there is clicked meanwhile.
+            // Keep the dialog modal outside the list. Mail rows must receive the
+            // original press to initiate a drag, even behind this floating card.
             .when(self.compose_host.is_none(), |d| {
-                d.block_mouse_except_scroll()
+                if self.compose_ask || !self.list_open {
+                    return d.block_mouse_except_scroll();
+                }
+                let left = self.sidebar_width(0.);
+                let shield = || div().absolute().block_mouse_except_scroll();
+                d.child(shield().left_0().top_0().bottom_0().w(dp(left)))
+                    .child(
+                        shield()
+                            .left(dp(left + self.list_w()))
+                            .right_0()
+                            .top_0()
+                            .bottom_0(),
+                    )
+                    .child(
+                        shield()
+                            .left(dp(left))
+                            .top_0()
+                            .w(dp(self.list_w()))
+                            .h(dp(crate::ui::top_bar())),
+                    )
             })
+            .child(
+                div()
+                    .absolute()
+                    .left(dp(left))
+                    .top(dp(top))
+                    .w(dp(width))
+                    .h(dp(height))
+                    .block_mouse_except_scroll(),
+            )
             .child(card)
             .into_any_element()
     }
@@ -9540,6 +9593,8 @@ impl Render for ComposeWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Every window draws at the interface zoom.
         crate::ui::apply_zoom(window);
+        #[cfg(target_os = "windows")]
+        crate::blur::office_caption(window);
         let owner = self.owner.clone();
         let content = owner.update(cx, |n, cx| n.hosted_compose(window, cx));
         let t = owner.read(cx).theme();
@@ -10844,6 +10899,71 @@ mod window_tests {
     }
 
     #[test]
+    fn marking_policy_follows_sender_and_keeps_legacy_defaults() {
+        let fake = Fake::new("me@example.com");
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in(&mut app, fake);
+        write_new(cx, "mira@example.com", "Lunch", "Tomorrow");
+        maille.update(cx, |n, cx| {
+            n.settings.classification = 2;
+            n.settings.edit_marking("work", |p| {
+                p.level = 4;
+                p.org = "Office".into();
+                p.labels[3] = "Team only".into();
+                p.inherit = false;
+            });
+            n.settings.edit_marking("home", |p| p.level = 0);
+            let saved = serde_json::to_vec(&n.settings).unwrap();
+            n.settings = serde_json::from_slice(&saved).unwrap();
+            assert_eq!(n.settings.marking_for("other").level, 2);
+            let c = n.compose.as_mut().unwrap();
+            c.account = Some("work".into());
+            c.quoted = Some("> UNCLASSIFIED".into());
+            assert!(!n.prepare_marking(cx));
+            let c = n.compose.as_mut().unwrap();
+            assert_eq!(c.marking_org, "Office");
+            assert_eq!(c.marking_labels.get(3), "Team only");
+            assert_eq!(c.marking, None);
+            c.marking = Some(4);
+            c.account = Some("home".into());
+            assert!(!n.prepare_marking(cx));
+            assert!(!n.request_marking(None, cx));
+            let c = n.compose.as_ref().unwrap();
+            assert_eq!(c.marking, None);
+            assert!(c.marking_org.is_empty());
+            assert_eq!(c.marking_labels.get(3), crate::classification::LABELS[3]);
+        });
+    }
+
+    #[test]
+    fn forgotten_suggestion_stays_hidden_until_a_successful_send() {
+        let fake = Fake::new("me@example.com");
+        fake.add_message("thread1", "alice", &["INBOX"], 1_000);
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in(&mut app, fake.clone());
+        maille.update(cx, |n, cx| {
+            n.mails[0].cast.senders = vec![mail::Person {
+                name: "Alice".into(),
+                address: "alice@example.com".into(),
+            }];
+            assert!(!n.match_contacts("alice", &[]).is_empty());
+            n.forget_suggestion(" Alice@Example.com ", cx);
+            assert!(n.match_contacts("alice", &[]).is_empty());
+            let serialized = serde_json::to_string(&n.settings.dismissed_suggestions).unwrap();
+            assert!(!serialized.contains("alice"));
+        });
+        write_new(cx, "alice@example.com", "Lunch", "Tomorrow");
+        cx.simulate_keystrokes("secondary-enter");
+        let undo = undo_time(&maille, cx);
+        wait(cx, undo);
+        assert_eq!(sent(&fake).len(), 1);
+        maille.read_with(cx, |n, _| {
+            assert!(n.settings.dismissed_suggestions.is_empty());
+            assert!(!n.match_contacts("alice", &[]).is_empty());
+        });
+    }
+
+    #[test]
     fn marking_question_cancel_then_confirm_sends_once() {
         let fake = Fake::new("me@example.com");
         let mut app = gpui::TestAppContext::single();
@@ -10891,6 +11011,94 @@ mod window_tests {
         let messages = sent(&fake);
         assert_eq!(messages.len(), 1);
         assert!(messages[0].2.starts_with("[CLASSIFICATION-START]"));
+    }
+
+    /// Real down / move / release dispatch, not a direct call to attach_messages.
+    fn drag_mail_from_list(popup: bool, cancel: bool) {
+        use gpui::{Modifiers, MouseButton, point, px};
+        let fake = Fake::new("me@example.com");
+        fake.add_message("t1", "m1", &["INBOX"], 1_000);
+        let bytes = b"Subject: Test\r\n\r\nOriginal\r\n".to_vec();
+        fake.originals
+            .lock()
+            .unwrap()
+            .insert("m1".into(), bytes.clone());
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in(&mut app, fake.clone());
+        cx.simulate_resize(gpui::size(px(1520.), px(900.)));
+        maille.update(cx, |n, cx| {
+            n.swipes.mouse = true;
+            n.settings.compose_in_window = false;
+            n.open_compose(ComposeKind::New, cx);
+        });
+        cx.run_until_parked();
+        let serial = maille.read_with(cx, |n, _| n.desk_serial(None).unwrap());
+        if popup {
+            maille.update(cx, |n, cx| n.detach_compose(cx));
+            cx.run_until_parked();
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+        }
+        let dest = if popup {
+            let (handle, actual) = maille.read_with(cx, |n, _| n.composers_in_windows()[0]);
+            assert_eq!(actual, serial);
+            let screen = cx
+                .cx
+                .update_window(handle, |_, w, _| w.bounds().center())
+                .unwrap();
+            screen - cx.update(|w, _| w.bounds().origin)
+        } else {
+            cx.debug_bounds("compose-card")
+                .expect("compose card")
+                .center()
+        };
+        let row = cx.debug_bounds("mail-row-0").expect("row");
+        let from = row.center();
+        if !popup {
+            let card = cx.debug_bounds("compose-card").unwrap();
+            assert!(!card.contains(&from), "row {row:?}, card {card:?}");
+        }
+        let (left, none) = (MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_down(from, left, none);
+        cx.simulate_mouse_move(from + point(px(0.), px(9.)), left, none);
+        cx.simulate_mouse_move(dest, left, none);
+        assert!(
+            cx.update(|_, cx| cx.has_active_drag()),
+            "mail drag active from {from:?} row {row:?} to {dest:?}"
+        );
+        if cancel {
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_mouse_up(dest, left, none);
+        cx.run_until_parked();
+        maille.update(cx, |n, cx| {
+            n.on_serial(serial, cx, |n, _| {
+                let draft = n.compose.as_ref().unwrap();
+                assert_eq!(draft.attaching_messages, 0);
+                assert_eq!(draft.files.len(), usize::from(!cancel), "{:?}", draft.error);
+                if !cancel {
+                    assert_eq!(draft.files[0].bytes, bytes);
+                    assert_eq!(draft.files[0].mime, "message/rfc822");
+                }
+            })
+            .expect("the target draft is still open");
+        });
+        assert!(fake.labels_of("t1").contains(&"INBOX".to_string()));
+    }
+
+    #[test]
+    fn mail_row_drops_on_the_popup_with_mouse_swipes_enabled() {
+        drag_mail_from_list(true, false);
+    }
+
+    #[test]
+    fn mail_row_drops_on_the_card_with_mouse_swipes_enabled() {
+        drag_mail_from_list(false, false);
+    }
+
+    #[test]
+    fn cancelling_a_mail_drag_does_not_attach_or_move_it() {
+        drag_mail_from_list(true, true);
     }
 
     #[test]

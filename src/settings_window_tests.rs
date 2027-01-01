@@ -3544,3 +3544,75 @@ fn where_the_next_message_lands_is_picked_under_reading() {
     press(settings, cx, "landing", "left");
     assert_eq!(landing(cx), Landing::Top);
 }
+
+#[test]
+fn marking_account_fields_show_editable_defaults_and_keep_changes_local() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, ids, maille, cx) = launched_with(
+        &mut app,
+        &[
+            server_with("me@work.example", "w1"),
+            server_with("me@home.example", "h1"),
+        ],
+    );
+    let settings = open_settings(&maille, cx);
+    settings
+        .update(cx, |s, _, cx| {
+            s.tab = Tab::Composing;
+            s.pick_marking_account(ids[0].clone(), cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    press(settings, cx, "classification", "space");
+    settings
+        .update(cx, |s, _, cx| {
+            assert_eq!(
+                s.accounts_for(AccountPick::Classification, &ids[0], cx)
+                    .len(),
+                2
+            );
+            assert!(maille.read(cx).settings.marking_for(&ids[0]).level > 0);
+            assert_eq!(maille.read(cx).settings.marking_for(&ids[1]).level, 0);
+            for (i, field) in s.classification_labels.iter().enumerate() {
+                assert_eq!(field.read(cx).text(), crate::classification::LABELS[i]);
+            }
+            s.classification_labels[2].update(cx, |input, cx| {
+                input.set("Staff".into(), 5, cx);
+                cx.emit(InputEvent::Changed);
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    settings
+        .update(cx, |s, _, cx| {
+            s.pick_marking_account(ids[1].clone(), cx);
+            assert_eq!(
+                s.classification_labels[2].read(cx).text(),
+                crate::classification::LABELS[2]
+            );
+            s.pick_marking_account(ids[0].clone(), cx);
+            assert_eq!(s.classification_labels[2].read(cx).text(), "Staff");
+        })
+        .unwrap();
+}
+
+#[test]
+fn sidebar_design_click_selects_the_last_template_and_turns_the_background_on() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, &[server_with("me@work.example", "w1")]);
+    maille.update(cx, |n, _| n.sidebar_prefs.forest_sidebar = false);
+    let settings = open_settings(&maille, cx);
+    settings
+        .update(cx, |s, _, cx| {
+            s.tab = Tab::Appearance;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    press(settings, cx, ("forest-sidebar", 14usize), "space");
+    maille.read_with(cx, |n, _| {
+        assert!(n.sidebar_prefs.forest_sidebar);
+        assert!(!n.sidebar_prefs.custom);
+        assert_eq!(n.sidebar_prefs.background, 14);
+    });
+}

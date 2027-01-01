@@ -13,6 +13,29 @@ fn from_message(labels: &Labels, blocks: &[Block], html: Option<&str>) -> Option
     read(blocks).or_else(|| html.and_then(|h| read(&maille_core::rich::from_html(h))))
 }
 
+impl Composer {
+    pub(super) fn sync_marking(
+        &mut self,
+        current: &str,
+        settings: &crate::settings::Settings,
+    ) -> &crate::settings::MarkingPolicy {
+        let id = self.account.as_deref().unwrap_or(current);
+        let policy = settings.marking_for(id);
+        if !self
+            .marking_policy
+            .as_ref()
+            .is_some_and(|(last, saved)| last == id && saved == &policy)
+        {
+            self.marking = None;
+            self.marking_question = None;
+            self.marking_org.clone_from(&policy.org);
+            self.marking_labels = Labels::new(&policy.labels);
+            self.marking_policy = Some((id.to_owned(), policy));
+        }
+        &self.marking_policy.as_ref().unwrap().1
+    }
+}
+
 impl Maille {
     pub(super) fn inherit_marking(&self, source: &Source, labels: &Labels) -> Option<u8> {
         from_message(labels, &source.body, source.html.as_deref()).or_else(|| {
@@ -36,11 +59,9 @@ impl Maille {
             cx.notify();
             return true;
         }
-        c.marking_org.clone_from(&self.settings.classification_org);
-        c.marking_labels = Labels::new(&self.settings.classification_labels);
-        if self.settings.classification == 0 {
-            c.marking = None;
-        } else if c.marking.is_none() && self.settings.classification_inherit {
+        let policy = c.sync_marking(&self.account_id, &self.settings);
+        let inherit = policy.level > 0 && policy.inherit;
+        if inherit && c.marking.is_none() {
             c.marking = c
                 .answered
                 .as_ref()
@@ -58,11 +79,12 @@ impl Maille {
         let Some(c) = &mut self.compose else {
             return true;
         };
-        if self.settings.classification == 0 || c.marking.is_some() {
+        let level = c.sync_marking(&self.account_id, &self.settings).level;
+        if level == 0 || c.marking.is_some() {
             return false;
         }
         c.marking_question = Some(MarkingQuestion {
-            level: self.settings.classification.clamp(1, 5),
+            level: level.min(5),
             at,
         });
         c.error = None;

@@ -68,6 +68,9 @@ fn replace_imap(
             signature.account = id.to_owned();
         }
     }
+    if let Some(policy) = settings.marking_accounts.remove(old) {
+        settings.marking_accounts.insert(id.to_owned(), policy);
+    }
     if let Some(default) = settings.default_signature.remove(old) {
         settings.default_signature.insert(id.to_owned(), default);
     }

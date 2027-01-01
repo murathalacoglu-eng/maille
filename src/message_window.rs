@@ -627,6 +627,8 @@ impl Render for MessageWindow {
         crate::a11y::note_listening(window);
         // Every window draws at the interface zoom.
         crate::ui::apply_zoom(window);
+        #[cfg(target_os = "windows")]
+        crate::blur::office_caption(window);
         // Messages that have finished folding here are folded, and the last frame's fold
         // lead is gone, as in the main window (`sync_html_view`).
         let (handle, frame) = (window.window_handle(), window.bounds());

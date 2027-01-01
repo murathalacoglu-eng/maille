@@ -2563,6 +2563,9 @@ pub struct Maille {
     swipes: crate::swipe::Swipes,
     /// The desktop's own sidebar preferences (`sidebar_prefs`).
     pub(super) sidebar_prefs: crate::sidebar_prefs::SidebarPrefs,
+    pub(super) sort_menu: bool,
+    pub(super) folded_dates: Vec<crate::when::Age>,
+    pub(super) sidebar_image: Option<std::sync::Arc<gpui::Image>>,
     swiping: swiping::Swiping,
     list_grab: Option<(f32, f32)>,
     /// Dragging the sidebar's right edge: where the pointer started, and the width then.
@@ -3433,6 +3436,9 @@ impl Maille {
             composer_place: crate::composer_place::load(),
             swipes: crate::swipe::load(),
             sidebar_prefs: crate::sidebar_prefs::load(),
+            sort_menu: false,
+            folded_dates: Vec::new(),
+            sidebar_image: crate::sidebar_prefs::custom_image(),
             swiping: Default::default(),
             list_grab: None,
             sidebar_grab: None,
@@ -4626,9 +4632,14 @@ impl Maille {
                 _ => size * to,
             }
         };
-        let side_now = part(self.sidebar_open, self.sidebar_toggled, self.side_w());
+        let side_now = self.rail_width()
+            + part(
+                self.sidebar_open,
+                self.sidebar_toggled,
+                self.side_w() - self.rail_width(),
+            );
         let list_now = part(self.list_open, self.list_toggled, self.list_shown());
-        let end = if self.sidebar_open { self.side_w() } else { 0. }
+        let end = self.side_target()
             + if self.list_open {
                 self.list_shown()
             } else {
@@ -5380,6 +5391,7 @@ impl Maille {
         if self.sample_spaces {
             rows.sort_by_key(|&i| std::cmp::Reverse(self.mails[i].timestamp_ms));
         }
+        self.order_mail(&mut rows);
         // In sections: in the list's order, a folded section's rows left out (the open
         // thread stays open), so the keys move from one section to the next.
         if self.in_sections() {
@@ -6578,13 +6590,7 @@ impl Render for Maille {
         // How long frames take, with `MAILLE_FRAMES=1` (`frames.rs`).
         crate::frames::begin();
         #[cfg(target_os = "windows")]
-        crate::blur::office_caption(
-            window,
-            crate::theme::colors() == crate::theme::Colors::Outlook2016
-                && crate::integration::display_options()
-                    .forced_colors
-                    .is_none(),
-        );
+        crate::blur::office_caption(window);
         // How long a switch of accounts took to draw the account's list (`switch_account`).
         if self.status == Status::Ready
             && let Some(began) = self.switch_began.take()
@@ -6616,18 +6622,11 @@ impl Render for Maille {
                     this.drop_dragged_files(dragged, window, cx)
                 }),
             )
-            .on_drop(
-                cx.listener(|this, dragged: &drag_threads::DraggedThreads, window, cx| {
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                if event.button == gpui::MouseButton::Left {
                     this.dragging_mail = None;
-                    this.drop_mail_in_window(dragged, window, cx);
-                }),
-            )
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    this.dragging_mail = None;
-                }),
-            )
+                }
+            }))
             // Dragged past the window's edge, its card goes rather than stay at the edge.
             .on_drag_move(
                 |e: &gpui::DragMoveEvent<attachments_out::DraggedFile>, window, cx| {
@@ -6643,11 +6642,6 @@ impl Render for Maille {
             .on_mouse_up_out(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if let Some(dragged) = this.dragging_mail.take()
-                        && cx.has_active_drag()
-                    {
-                        this.drop_mail_in_window(&dragged, window, cx);
-                    }
                     if let Some(dragged) = this.dragging_files.take()
                         && cx.has_active_drag()
                     {
@@ -6656,6 +6650,7 @@ impl Render for Maille {
                 }),
             )
             .child(crate::glide::layer(window))
+            .child(self.mail_drag_release(cx))
             // Its own frame where the desktop draws none (`csd`).
             .children(crate::csd::frame(
                 window,
@@ -6843,7 +6838,7 @@ impl Maille {
         let viewport = crate::csd::content_size(window);
         let viewport = (from_screen(viewport.width), from_screen(viewport.height));
         // The floating composer needs a concrete position before it can be dragged: where
-        // the last one was left (`composer_place.rs`), or centred near the top. Docked, the
+        // the last one was left (`composer_place.rs`), or at the right. Docked, the
         // card is not drawn and keeps its own height.
         let kept = self
             .composer_place
@@ -6860,7 +6855,8 @@ impl Maille {
             } else {
                 composer.size = fit_card(composer.size, viewport);
                 composer.position = Some((
-                    ((viewport.0 - composer.size.0) / 2.).max(0.),
+                    // Leave the message list available as a drag source.
+                    (viewport.0 - composer.size.0 - 20.).max(0.),
                     96f32.min(viewport.1 - composer.size.1).max(0.),
                 ));
             }
@@ -7485,6 +7481,10 @@ impl Maille {
             .on_action(cx.listener(|this, _: &MenuShortcuts, _, cx| this.open_shortcuts(cx)))
             .on_action(cx.listener(|this, _: &SelectAllThreads, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
+                if std::mem::take(&mut this.sort_menu) {
+                    cx.notify();
+                    return;
+                }
                 // Esc during a mouse's swipe lets the row go, as releasing the button would.
                 if this.mouse_swipe_up(window, cx) {
                     return;
@@ -7675,6 +7675,9 @@ impl Maille {
                     .flex_none()
                     .h_full()
                     .w(dp(self.sidebar_width(0.)))
+                    .when(place.is_none() && self.rail_width() > 0., |d| {
+                        d.child(self.compact_sidebar(&t, cx))
+                    })
                     .when(afloat > 0., |d| d.bg(t.surface)),
             )
             .map(|d| match self.status {
@@ -7714,22 +7717,25 @@ impl Maille {
                 _ => d.child(self.status_screen(&t, cx)),
             })
             .children(self.ask_slot())
-            .when(self.offline && !list_shown && place.is_none(), |d| {
-                // No list and no reload button to carry it.
-                d.child(
-                    div()
-                        .id("offline-dot")
-                        .role(gpui::Role::Image)
-                        .aria_label(self.offline_label())
-                        .absolute()
-                        .left(dp(8.))
-                        .top(dp(22.))
-                        .size(dp(6.))
-                        .rounded_full()
-                        .bg(t.amber)
-                        .tooltip(tip(t.dark, self.offline_label(), "")),
-                )
-            })
+            .when(
+                self.offline && !list_shown && place.is_none() && self.rail_width() == 0.,
+                |d| {
+                    // No list and no reload button to carry it.
+                    d.child(
+                        div()
+                            .id("offline-dot")
+                            .role(gpui::Role::Image)
+                            .aria_label(self.offline_label())
+                            .absolute()
+                            .left(dp(8.))
+                            .top(dp(22.))
+                            .size(dp(6.))
+                            .rounded_full()
+                            .bg(t.amber)
+                            .tooltip(tip(t.dark, self.offline_label(), "")),
+                    )
+                },
+            )
             .when_some(place, |d, place| {
                 let floating = afloat > 0.;
                 let radius = FLOAT_RADIUS * afloat;
@@ -7877,7 +7883,9 @@ impl Maille {
             })
             // A press on a row, with Swipe with the mouse on, followed anywhere in the
             // window (`swiping.rs`). Whether or not the sidebar is on screen.
-            .when(self.swipes.mouse, |d| d.child(self.mouse_swipe_events(cx)))
+            .when(self.mouse_swipes_rows(), |d| {
+                d.child(self.mouse_swipe_events(cx))
+            })
             .when(self.palette, |d| d.child(self.palette(&t, cx)))
             .when(
                 self.compose.is_some() && !composing_elsewhere && !self.compose_docked(),

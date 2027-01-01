@@ -1632,7 +1632,7 @@ impl Maille {
             Some(point) => (from_screen(point.x), from_screen(point.y)),
             // Under the reading pane's toolbar.
             None => {
-                let pane_left = if self.sidebar_open { self.side_w() } else { 0. }
+                let pane_left = self.side_target()
                     + if self.list_open {
                         self.list_shown()
                     } else {

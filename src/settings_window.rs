@@ -420,6 +420,8 @@ pub(super) struct SettingsWindow {
     /// Pictures chosen from another tab, put in once the text editor opens.
     sig_pending_pictures: Vec<crate::paste_media::InlineImage>,
     /// Why the last picture chosen could not be used, for the signature (id) it was for.
+    sidebar_image_note: Option<SharedString>,
+    sidebar_image_busy: bool,
     sig_picture_note: Option<(String, SharedString)>,
     /// A signature just made, whose chip the row scrolls to when it is next drawn.
     sig_scroll_to: Option<String>,
@@ -437,6 +439,8 @@ pub(super) struct SettingsWindow {
     /// The account whose domain the address field's placeholder shows.
     alias_placeholder_for: Option<String>,
     alias_error: Option<crate::settings::AliasRefused>,
+    classification_anchor: ChoiceAnchor,
+    classification_account: String,
     alias_anchor: ChoiceAnchor,
     /// An account's page › Shared mailboxes (a Microsoft account's): the address field and
     /// the account it is for, why the last address typed was not added, and the account
@@ -743,7 +747,17 @@ impl SettingsWindow {
         let alias_name = field(cx, || t!("settings-alias-name-placeholder"));
         let shared_address = field(cx, || "support@example.com".into());
         let classification_org = field(cx, || t!("settings-classification-placeholder"));
-        let initial = owner.read(cx).settings.classification_org.clone();
+        let n = owner.read(cx);
+        let classification_account = n
+            .settings
+            .accounts
+            .iter()
+            .find(|a| a.id == n.account_id)
+            .or_else(|| n.settings.accounts.first())
+            .map(|a| a.id.clone())
+            .unwrap_or_default();
+        let policy = n.settings.marking_for(&classification_account);
+        let initial = policy.org;
         classification_org.update(cx, |input, cx| {
             input.set_label(t!("settings-classification-org"));
             input.set(initial, usize::MAX, cx);
@@ -765,18 +779,19 @@ impl SettingsWindow {
                         .filter(|c| !c.is_control())
                         .take(60)
                         .collect();
-                    this.set(cx, |n| n.settings.classification_org = org);
+                    let account = this.classification_account.clone();
+                    this.set(cx, |n| n.settings.edit_marking(&account, |p| p.org = org));
                 }
             },
         ));
-        let descriptions = owner.read(cx).settings.classification_labels.clone();
+        let descriptions = crate::classification::Labels::new(&policy.labels);
         let classification_labels = std::array::from_fn(|i| {
             let default = crate::classification::LABELS[i];
             let field = cx.new(|cx| {
                 let mut input = TextInput::new(cx, default, t.faint, t.violet);
                 input.tab_moves_focus();
                 input.set_label(default);
-                input.set(descriptions[i].clone(), usize::MAX, cx);
+                input.set(descriptions.get(i).to_owned(), usize::MAX, cx);
                 input
             });
             subscriptions.push(
@@ -789,7 +804,10 @@ impl SettingsWindow {
                             .filter(|c| !c.is_control())
                             .take(120)
                             .collect();
-                        this.set(cx, |n| n.settings.classification_labels[i] = value);
+                        let account = this.classification_account.clone();
+                        this.set(cx, |n| {
+                            n.settings.edit_marking(&account, |p| p.labels[i] = value)
+                        });
                     }
                 }),
             );
@@ -996,6 +1014,8 @@ impl SettingsWindow {
             sig_picture_busy: None,
             sig_images: HashMap::new(),
             sig_pending_pictures: Vec::new(),
+            sidebar_image_note: None,
+            sidebar_image_busy: false,
             sig_picture_note: None,
             sig_scroll_to: None,
             sig_chips_measured: false,
@@ -1007,6 +1027,8 @@ impl SettingsWindow {
             alias_name,
             alias_placeholder_for: None,
             alias_error: None,
+            classification_anchor: Default::default(),
+            classification_account,
             alias_anchor: Default::default(),
             shared_address,
             shared_for: None,
@@ -1815,6 +1837,8 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Every window draws at the interface zoom.
         crate::ui::apply_zoom(window);
+        #[cfg(target_os = "windows")]
+        crate::blur::office_caption(window);
         SPEAKING.set(window.is_a11y_active());
         if self.titled_in != crate::i18n::language() {
             self.titled_in = crate::i18n::language();
@@ -5533,6 +5557,184 @@ impl SettingsWindow {
         .collect()
     }
 
+    fn pick_sidebar_image(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_image_busy {
+            return;
+        }
+        self.sidebar_image_note = None;
+        self.sidebar_image_busy = true;
+        cx.notify();
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t!("settings-signature-picture-prompt")),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match crate::picker::answer(picked.await) {
+                Ok(paths) => match paths.and_then(|v| v.into_iter().next()) {
+                    Some(path) => cx
+                        .background_spawn(async move { crate::sidebar_prefs::import_image(path) })
+                        .await
+                        .map(Some)
+                        .map_err(|key| crate::i18n::lookup(key, None)),
+                    None => Ok(None),
+                },
+                Err(error) => Err(error),
+            };
+            this.update(cx, |this, cx| {
+                this.sidebar_image_busy = false;
+                match result {
+                    Ok(Some(bytes)) => this.owner.update(cx, |n, cx| {
+                        n.sidebar_image = Some(crate::ui::png(&bytes));
+                        let mut prefs = n.sidebar_prefs;
+                        prefs.custom = true;
+                        prefs.forest_sidebar = true;
+                        n.set_sidebar_prefs(prefs, cx);
+                    }),
+                    Ok(None) => (),
+                    Err(error) => this.sidebar_image_note = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn sidebar_designs(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::sidebar_prefs::BACKGROUNDS;
+        let prefs = self.owner.read(cx).sidebar_prefs;
+        let custom = self.owner.read(cx).sidebar_image.clone();
+        let names = t!("settings-background-names");
+        let mut options: Vec<(SharedString, Div)> = BACKGROUNDS
+            .iter()
+            .enumerate()
+            .map(|(i, bg)| {
+                let name = names.split('|').nth(i).unwrap_or_default();
+                let art = div()
+                    .relative()
+                    .size_full()
+                    .bg(crate::theme::c(bg.base, 1.))
+                    .child(
+                        gpui::svg()
+                            .path(bg.path)
+                            .absolute()
+                            .bottom_0()
+                            .w_full()
+                            .h(gpui::relative(3.25))
+                            .text_color(crate::theme::c(bg.ink, 0.9)),
+                    );
+                (name.to_owned().into(), art)
+            })
+            .collect();
+        let mut selected = if prefs.forest_sidebar {
+            prefs.background
+        } else {
+            usize::MAX
+        };
+        if let Some(image) = custom {
+            if prefs.forest_sidebar && prefs.custom {
+                selected = options.len();
+            }
+            options.push((
+                t!("settings-colors-custom"),
+                div()
+                    .size_full()
+                    .relative()
+                    .child(
+                        gpui::img(image)
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(crate::theme::c(0x020b14, 0.55)),
+                    ),
+            ));
+        }
+        let tiles =
+            self.picture_tiles(t, "forest-sidebar", options, selected, cx, |this, i, cx| {
+                if this.sidebar_image_busy {
+                    return;
+                }
+                this.sidebar_image_note = None;
+                this.owner.update(cx, |n, cx| {
+                    let mut prefs = n.sidebar_prefs;
+                    prefs.custom = i == BACKGROUNDS.len();
+                    if !prefs.custom {
+                        prefs.background = i;
+                    }
+                    prefs.forest_sidebar = true;
+                    n.set_sidebar_prefs(prefs, cx);
+                });
+                cx.notify();
+            });
+        let label = if self.sidebar_image_busy {
+            t!("settings-signature-picture-adding")
+        } else {
+            t!("settings-signature-picture-add")
+        };
+        let pick = button(t, ButtonKind::Secondary, &label, None)
+            .id("sidebar-add-image")
+            .a11y_button(label.clone())
+            .stop(self.stops.get("sidebar-add-image", cx), t)
+            .press_soft()
+            .on_click(cx.listener(|this, _, _, cx| this.pick_sidebar_image(cx)));
+        div()
+            .flex()
+            .flex_col()
+            .child(tiles)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(dp(10.))
+                    .px(dp(16.))
+                    .pb(dp(12.))
+                    .child(pick)
+                    .when(self.owner.read(cx).sidebar_image.is_some(), |d| {
+                        d.child(
+                            button(
+                                t,
+                                ButtonKind::Ghost,
+                                &t!("settings-images-from-remove"),
+                                None,
+                            )
+                            .id("sidebar-remove-image")
+                            .a11y_button(t!("settings-images-from-remove"))
+                            .stop(self.stops.get("sidebar-remove-image", cx), t)
+                            .press_soft()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.sidebar_image_busy {
+                                    return;
+                                }
+                                if !crate::sidebar_prefs::remove_image() {
+                                    this.sidebar_image_note =
+                                        Some(t!("settings-signature-picture-not-saved"));
+                                } else {
+                                    this.sidebar_image_note = None;
+                                    this.owner.update(cx, |n, cx| {
+                                        n.sidebar_image = None;
+                                        let mut prefs = n.sidebar_prefs;
+                                        prefs.custom = false;
+                                        n.set_sidebar_prefs(prefs, cx);
+                                    });
+                                }
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    .when_some(self.sidebar_image_note.clone(), |d, msg| {
+                        d.child(div().text_color(t.rose).child(msg))
+                    }),
+            )
+            .into_any_element()
+    }
+
     /// Settings › Appearance › Sidebar: each mailbox of the Split Inbox and Mailbox
     /// sections, shown or hidden (as its right-click does), and whether a section ends with
     /// its "4 hidden" row. The inbox can only go while the accounts lead to it.
@@ -5697,7 +5899,13 @@ impl SettingsWindow {
             group(
                 t,
                 None,
-                vec![quick_folders, forest_sidebar, titles_switch, row_switch],
+                vec![
+                    quick_folders,
+                    forest_sidebar,
+                    self.sidebar_designs(t, cx),
+                    titles_switch,
+                    row_switch,
+                ],
             ),
         ]
     }
@@ -6793,7 +7001,28 @@ impl SettingsWindow {
         ]
     }
 
+    fn pick_marking_account(&mut self, id: String, cx: &mut Context<Self>) {
+        let policy = self.owner.read(cx).settings.marking_for(&id);
+        self.classification_account = id;
+        self.classification_org
+            .update(cx, |input, cx| input.set(policy.org, usize::MAX, cx));
+        let labels = crate::classification::Labels::new(&policy.labels);
+        for (i, field) in self.classification_labels.iter().enumerate() {
+            field.update(cx, |input, cx| {
+                input.set(labels.get(i).to_owned(), usize::MAX, cx)
+            });
+        }
+        cx.notify();
+    }
+
     fn composing(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let accounts = &self.owner.read(cx).settings.accounts;
+        if !accounts.iter().any(|a| a.id == self.classification_account) {
+            let id = accounts.first().map(|a| a.id.clone()).unwrap_or_default();
+            if id != self.classification_account {
+                self.pick_marking_account(id, cx);
+            }
+        }
         let n = self.owner.read(cx);
         let (undo, quote, done, remind, own_window) = (
             n.settings.undo_send,
@@ -6802,17 +7031,47 @@ impl SettingsWindow {
             n.settings.attachment_reminder,
             n.settings.compose_in_window,
         );
-        let level = n.settings.classification.min(5);
-        let inherit = n.settings.classification_inherit;
+        let id = self.classification_account.clone();
+        let policy = n.settings.marking_for(&id);
+        let level = policy.level;
+        let inherit = policy.inherit;
+        let account = n.settings.accounts.iter().find(|a| a.id == id).map(|a| {
+            (
+                a.email.clone(),
+                n.photos.get(&id).cloned(),
+                n.settings.accounts.len() > 1,
+            )
+        });
         let default_label = setting!(
             Composing,
             "classification",
             "settings-classification",
             "settings-classification-detail"
         );
-        let mut markings = vec![self.toggle(t, default_label, level > 0, cx, |n| {
-            n.settings.classification = if n.settings.classification == 0 { 1 } else { 0 }
-        })];
+        let mut markings = Vec::new();
+        if let Some((email, photo, several)) = account {
+            let field = self.account_field(
+                t,
+                AccountPick::Classification,
+                &email,
+                photo.as_ref(),
+                several,
+                cx,
+            );
+            let title = t!("settings-addresses-account");
+            let field = if several {
+                field.spoken(title.clone(), email)
+            } else {
+                field
+            };
+            markings.push(row(t, &title, "", field));
+        }
+        let sender = id.clone();
+        markings.push(self.toggle(t, default_label, level > 0, cx, move |n| {
+            n.settings.edit_marking(&sender, |policy| {
+                policy.level = if policy.level == 0 { 1 } else { 0 }
+            })
+        }));
         if level > 0 {
             let focus = self.classification_org.read(cx).focus_handle(cx);
             markings.push(self.setting_row(
@@ -6847,15 +7106,11 @@ impl SettingsWindow {
                     Composing,
                     "classification-inherit",
                     "settings-classification-inherit",
-                    target_id = |n| if n.settings.classification == 0 {
-                        "classification".into()
-                    } else {
-                        "classification-inherit".into()
-                    }
+                    target_id = |_| "classification".into()
                 ),
                 inherit,
                 cx,
-                |n| n.settings.classification_inherit = !n.settings.classification_inherit,
+                move |n| n.settings.edit_marking(&id, |p| p.inherit = !p.inherit),
             ));
             let fields = self
                 .classification_labels
@@ -9248,6 +9503,7 @@ impl SettingsWindow {
         match pick {
             AccountPick::Signatures => &self.sig_anchor,
             AccountPick::SendFrom => &self.send_anchor,
+            AccountPick::Classification => &self.classification_anchor,
             AccountPick::Addresses => &self.alias_anchor,
             AccountPick::Filter => &self.filters.account_anchor,
         }
@@ -9258,7 +9514,7 @@ impl SettingsWindow {
         let n = self.owner.read(cx);
         let mut accounts = n.signature_accounts();
         accounts.retain(|(id, _)| match pick {
-            AccountPick::Signatures | AccountPick::Addresses => true,
+            AccountPick::Signatures | AccountPick::Addresses | AccountPick::Classification => true,
             // New messages are never from an account turned off.
             AccountPick::SendFrom => !n.settings.is_off(id),
             // One signed out keeps no filters for now.
@@ -10518,6 +10774,7 @@ impl SettingsWindow {
         let selected = match pick {
             AccountPick::Signatures => self.sig_account(cx).map(|(id, _)| id),
             AccountPick::SendFrom => n.settings.default_account().map(str::to_string),
+            AccountPick::Classification => Some(self.classification_account.clone()),
             AccountPick::Addresses => self.alias_account(cx).map(|a| a.id),
             AccountPick::Filter => self.filters.account().map(str::to_string),
         }
@@ -12947,6 +13204,7 @@ enum AccountPick {
     SendFrom,
     /// The account whose other addresses Settings › Composing shows.
     Addresses,
+    Classification,
     /// The account a new filter is for (Settings › Filters).
     Filter,
 }
@@ -12957,6 +13215,7 @@ impl AccountPick {
         match self {
             AccountPick::Signatures => "signature-account",
             AccountPick::SendFrom => "send-from-account",
+            AccountPick::Classification => "classification-account",
             AccountPick::Addresses => "addresses-account",
             AccountPick::Filter => "filter-account",
         }
@@ -13344,6 +13603,7 @@ impl AccountPicker {
                 self.owner
                     .update(cx, |settings, cx| match pick {
                         AccountPick::Signatures => settings.pick_account(picked, cx),
+                        AccountPick::Classification => settings.pick_marking_account(picked, cx),
                         AccountPick::Addresses => settings.pick_alias_account(picked, cx),
                         AccountPick::Filter => settings.pick_filter_account(picked, cx),
                         AccountPick::SendFrom => settings

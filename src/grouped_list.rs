@@ -223,10 +223,14 @@ impl Maille {
     pub(super) fn stops(&self) -> Stops {
         let visible = self.shown_rows();
         let groups = self.sender_groups_in(&visible);
-        Stops {
-            slots: stops_of(&visible, &groups),
-            groups,
+        let mut slots = stops_of(&visible, &groups);
+        if !self.folded_dates.is_empty() {
+            slots.retain(|slot| match *slot {
+                Slot::Row(i) | Slot::Group(i) => !self.date_hidden(i),
+                _ => true,
+            });
         }
+        Stops { slots, groups }
     }
 
     /// Where the keys are among `stops`: on the group lit, else on the selected row, or the

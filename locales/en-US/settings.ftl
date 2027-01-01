@@ -1128,5 +1128,6 @@ settings-marking-help = Text shown above the message. Leave a field empty for it
 
 settings-quick-folders = Quick folders
 settings-quick-folders-detail = Show common folders first and place search above the message list.
-settings-forest-sidebar = Forest sidebar
-settings-forest-sidebar-detail = Use a deep green background and light icons in the sidebar.
+settings-forest-sidebar = Sidebar background
+settings-background-names = Forest|Alps|Tide|City|Night|Dunes|Prism|Petals|Arcs|Bamboo|Graphite|Bubbles|Canyon|Orbit|Summit
+settings-forest-sidebar-detail = Choose a design or add your own picture. A copy stays on this device.

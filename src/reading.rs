@@ -4659,19 +4659,6 @@ impl Maille {
         let middle = (2..mail.earlier.len()).contains(&index);
         // The details card needs an address to show.
         let has_details = !header.from.address.is_empty();
-        // Reply all where there is someone to answer besides one person: the sender and the
-        // other recipients, not counting yourself.
-        let reply_all = {
-            let mut others: Vec<String> = std::iter::once(&header.from)
-                .chain(&header.to)
-                .chain(&header.cc)
-                .map(|p| p.address.trim().to_lowercase())
-                .filter(|a| !a.is_empty() && !self.shown_owns(a))
-                .collect();
-            others.sort();
-            others.dedup();
-            others.len() > 1
-        };
         let mut what = attached(header);
         what.files |= index == 0 && mail.rich;
         let state = state_word(header, mail.listed_in);
@@ -4697,8 +4684,26 @@ impl Maille {
         };
         // The conversation's summary, asked for from its latest message.
         let summarizes = index == 0 && self.summarizes(mail);
+        // Keep the three actions in a stable order even for a single recipient.
+        // Measure localized labels rather than guessing a breakpoint in English.
+        let labels = [
+            t!("menu-message-reply"),
+            t!("menu-message-reply-all"),
+            t!("menu-message-forward"),
+        ];
+        let label_width: f32 = labels
+            .iter()
+            .map(|v| text_width(v, 13., crate::theme::SANS, cx).ceil())
+            .sum();
+        let compact_width = 3. * 36.
+            + 2.
+            + if has_menu { 44. } else { 0. }
+            + if summarizes { ICON_BUTTON + 8. } else { 0. };
+        let full_width = compact_width + label_width + 3. * 11. + 6.;
+        let words = row.is_some_and(|w| w >= full_width);
+        let actions_width = if words { full_width } else { compact_width };
+        let separate = row.is_none_or(|w| w < actions_width + HEADER_FACE + 188.);
         let fit = {
-            let answers = 2 + usize::from(reply_all) + usize::from(summarizes);
             header_fit(
                 row,
                 &HeaderParts {
@@ -4722,28 +4727,23 @@ impl Maille {
                             });
                             (word + edit, icon)
                         }),
-                    answers: answers as f32 * ICON_BUTTON
-                        + (answers - 1 + usize::from(has_menu)) as f32 * 2.,
-                    menu: has_menu.then_some(ICON_BUTTON),
+                    answers: if separate { 0. } else { actions_width },
+                    // When tight, move the group intact to a separate line.
+                    menu: None,
                     clip: if what.any() {
                         what.glyphs() * (MESSAGE_CLIP + ATTACHED_GAP) - ATTACHED_GAP
                     } else {
                         0.
                     },
-                    time: (mono_width(&time, cx), mono_width(&brief_time, cx)),
+                    time: if separate {
+                        (mono_width(&time, cx), mono_width(&brief_time, cx))
+                    } else {
+                        (0., 0.)
+                    },
                     arrow: if foldable { 14. } else { 0. },
                 },
             )
         };
-        let folded: Vec<ComposeKind> = [
-            Some(ComposeKind::Reply),
-            reply_all.then_some(ComposeKind::ReplyAll),
-            Some(ComposeKind::Forward),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|_| fit.folded)
-        .collect();
         // Under the name, the lines have the row to its end, the buttons being on the name's.
         let under_name = row.map(|row| (row - HEADER_FACE).max(0.));
         // Shortened, the whole of it is said under the pointer.
@@ -4758,10 +4758,15 @@ impl Maille {
                 .id(("message-time", index))
                 .when(short, |d| d.tooltip(tip(t.dark, time, "")))
         };
-        let (time_beside, time_under) = if fit.time_under {
+        let (bar_time, time) = if separate {
             (None, Some(time))
         } else {
             (Some(time), None)
+        };
+        let (time_beside, time_under) = if fit.time_under {
+            (None, time)
+        } else {
+            (time, None)
         };
         let recipients_w = under_name.map(|w| {
             let time = match time_under {
@@ -4850,7 +4855,19 @@ impl Maille {
             .then(|| recipients(recipients_w, true, cx));
         let count_said = count.map(super::person_line::Count::said);
         let line = self.person_line(t, mail, index, header, count, cx);
-        let summary = (summarizes && !fit.folded).then(|| self.summary_button(t, mail, place, cx));
+        let summary = summarizes.then(|| self.summary_button(t, mail, place, cx));
+        let edge = if t.heightened {
+            t.text
+        } else {
+            crate::theme::c(if t.dark { 0x939aa3 } else { 0x969696 }, 1.)
+        };
+        let over = if t.dark {
+            crate::theme::c(0x265070, 1.)
+        } else {
+            crate::theme::c(0xd9edfc, 1.)
+        };
+        let blue = crate::theme::c(if t.dark { 0x6ac3ff } else { 0x0089e9 }, 1.);
+        let purple = crate::theme::c(if t.dark { 0xf19aff } else { 0xb524c1 }, 1.);
         let reply_button =
             |name: &'static str, tip_text: SharedString, kind: ComposeKind, id: usize| {
                 // The keys answer the latest message: only its buttons show them.
@@ -4863,9 +4880,32 @@ impl Maille {
                         _ => "reply",
                     })
                 };
-                icon_button(t, name)
+                let ink = if t.heightened {
+                    t.text
+                } else if id % 3 == 2 {
+                    blue
+                } else {
+                    purple
+                };
+                div()
                     .id(("message-action", id))
-                    .reader_stop(self.key_stop(("message-action", id), cx), 8., t.violet)
+                    .debug_selector(move || format!("answer-{id}"))
+                    .flex()
+                    .flex_none()
+                    .h(dp(32.))
+                    .items_center()
+                    .justify_center()
+                    .when(words, |d| d.px(dp(10.)).gap(dp(6.)).whitespace_nowrap())
+                    .when(!words, |d| d.w(dp(36.)))
+                    .when(id % 3 != 0, |d| d.border_l_1().border_color(edge))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(over))
+                    .text_size(dp(13.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(t.text)
+                    .child(icon(name, 20., ink))
+                    .when(words, |d| d.child(labels[id % 3].clone()))
+                    .reader_stop(self.key_stop(("message-action", id), cx), 3., t.violet)
                     .press(t)
                     .role(gpui::Role::Button)
                     .labelled_tip(t.dark, tip_text, key)
@@ -4875,10 +4915,102 @@ impl Maille {
                         this.answer_message(kind, index, window, cx)
                     }))
             };
+        let actions = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_end()
+            .gap(dp(3.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(dp(8.))
+                    .children(summary)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .border_1()
+                            .border_color(edge)
+                            .rounded(dp(4.))
+                            .overflow_hidden()
+                            .bg(t.surface)
+                            .child(reply_button(
+                                "answer-back",
+                                t!("reading-reply-to-message"),
+                                ComposeKind::Reply,
+                                index * 3,
+                            ))
+                            .child(reply_button(
+                                "answer-all",
+                                t!("reading-reply-all-to-message"),
+                                ComposeKind::ReplyAll,
+                                index * 3 + 1,
+                            ))
+                            .child(reply_button(
+                                "answer-forward",
+                                t!("reading-forward-message"),
+                                ComposeKind::Forward,
+                                index * 3 + 2,
+                            )),
+                    )
+                    .when(has_menu, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .size(dp(34.))
+                                .items_center()
+                                .justify_center()
+                                .border_1()
+                                .border_color(edge)
+                                .rounded(dp(4.))
+                                .cursor_pointer()
+                                .bg(t.surface)
+                                .hover(move |s| s.bg(over).border_color(blue))
+                                .child(icon("more", 21., t.text))
+                                .id(("message-more", index))
+                                .reader_stop(
+                                    self.key_stop(("message-more", index), cx),
+                                    8.,
+                                    t.violet,
+                                )
+                                .relative()
+                                .child(menus::anchor_for(&self.menu_anchors, Menu::Message(index)))
+                                .child(text_size::anchor(&self.text_size_anchors, index))
+                                .press(t)
+                                .role(gpui::Role::Button)
+                                .labelled_tip(t.dark, t!("reading-message-actions"), "")
+                                .aria_expanded(self.menu == Some(Menu::Message(index)))
+                                .when(
+                                    self.menu == Some(Menu::Message(index))
+                                        || (self.text_size_window.is_some()
+                                            && self.text_size_for == Some(index)),
+                                    |d| d.bg(over).border_color(blue),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    // Not a click on the header row (which folds it).
+                                    cx.stop_propagation();
+                                    this.message_answers.clear();
+                                    this.menu_from_reader(Menu::Message(index), window, cx)
+                                })),
+                        )
+                    }),
+            )
+            .children(bar_time);
+        let (own_line, beside_actions) = if separate {
+            (Some(actions), None)
+        } else {
+            (None, Some(actions))
+        };
         div()
             .flex()
             .flex_col()
             .gap(dp(8.))
+            .children(own_line.map(|buttons| div().flex().justify_end().child(buttons)))
             .child(
                 div()
                     .id(("header-row", index))
@@ -5075,77 +5207,7 @@ impl Maille {
                             })
                             .children(to_under),
                     )
-                    // As close together as the toolbar's icons. With no room for them beside
-                    // the name, the answers are in the ⋯ (`message_menu`).
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .h(dp(HEADER_LINE))
-                            .items_center()
-                            .gap(dp(2.))
-                            .children(summary)
-                            .when(!fit.folded, |d| {
-                                d.child(reply_button(
-                                    "reply",
-                                    t!("reading-reply-to-message"),
-                                    ComposeKind::Reply,
-                                    index * 3,
-                                ))
-                            })
-                            // Only with someone besides the sender to answer too.
-                            .when(reply_all && !fit.folded, |d| {
-                                d.child(reply_button(
-                                    "reply-all",
-                                    t!("reading-reply-all-to-message"),
-                                    ComposeKind::ReplyAll,
-                                    index * 3 + 1,
-                                ))
-                            })
-                            .when(!fit.folded, |d| {
-                                d.child(reply_button(
-                                    "forward",
-                                    t!("reading-forward-message"),
-                                    ComposeKind::Forward,
-                                    index * 3 + 2,
-                                ))
-                            })
-                            // The message's own ⋯: what is done to it alone (`message_menu`).
-                            // Text size drops from under it.
-                            .when(has_menu, |d| {
-                                d.child(
-                                    icon_button(t, "more")
-                                        .id(("message-more", index))
-                                        .reader_stop(
-                                            self.key_stop(("message-more", index), cx),
-                                            8.,
-                                            t.violet,
-                                        )
-                                        .relative()
-                                        .child(menus::anchor_for(
-                                            &self.menu_anchors,
-                                            Menu::Message(index),
-                                        ))
-                                        .child(text_size::anchor(&self.text_size_anchors, index))
-                                        .press(t)
-                                        .role(gpui::Role::Button)
-                                        .labelled_tip(t.dark, t!("reading-message-actions"), "")
-                                        .aria_expanded(self.menu == Some(Menu::Message(index)))
-                                        .when(
-                                            self.menu == Some(Menu::Message(index))
-                                                || (self.text_size_window.is_some()
-                                                    && self.text_size_for == Some(index)),
-                                            |d| d.bg(t.selected),
-                                        )
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            // Not a click on the header row (which folds it).
-                                            cx.stop_propagation();
-                                            this.message_answers.clone_from(&folded);
-                                            this.menu_from_reader(Menu::Message(index), window, cx)
-                                        })),
-                                )
-                            }),
-                    )
+                    .children(beside_actions)
                     // Where its folded line has it, so nothing moves as the message opens.
                     .when(what.any() && fit.clip, |d| {
                         d.child(

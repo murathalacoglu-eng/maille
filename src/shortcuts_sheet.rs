@@ -293,6 +293,8 @@ impl Render for ShortcutsSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Every window draws at the interface zoom.
         crate::ui::apply_zoom(window);
+        #[cfg(target_os = "windows")]
+        crate::blur::office_caption(window);
         let t = Theme::of(crate::theme::shown_dark());
         // A quick action deleted meanwhile may take the last tab with it.
         let tabs = sheet_tabs();

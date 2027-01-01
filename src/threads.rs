@@ -3191,6 +3191,8 @@ impl Maille {
     }
 
     pub(super) fn set_unread_only(&mut self, unread_only: bool, cx: &mut Context<Self>) {
+        self.sort_menu = false;
+        self.folded_dates.clear();
         let switched = self.unread_only != unread_only;
         // Come back to, or picked again: only what is unread now.
         self.let_go_read();

@@ -210,3 +210,8 @@ files-saved = { $n ->
     [one] 1 dosya { $folder } klasörüne kaydedildi.
    *[other] { $n } dosya { $folder } klasörüne kaydedildi.
 }
+
+list-sort-date = Tarih ile
+list-sort-reverse = Sıralama yönünü değiştir
+list-sort-newest = En yeni üstte
+list-sort-oldest = En eski üstte
