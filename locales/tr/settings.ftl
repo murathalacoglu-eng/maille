@@ -776,6 +776,9 @@ settings-account-shared-add = Ekle
 settings-account-shared-checking = Denetleniyor…
 settings-account-shared-remove = Paylaşılan posta kutusunu kaldır
 # The group title above the account's mail on this device.
+settings-account-folder = Hesap klasörünü aç
+settings-account-folder-missing = Bu hesabın yerel klasörüne henüz erişilemiyor. İlk eşitlemeden sonra tekrar deneyin.
+settings-account-folder-ok = Tamam
 settings-account-eml = Özgün iletileri .eml dosyalarında sakla
 settings-account-eml-detail = Seçili dönemin iletilerini ekleriyle birlikte, doğrudan okunabilen dosyalar olarak indirir. Ek disk alanı ve internet kullanır. Kapatmak indirmeyi durdurur. Kopyaları silmek için yerel postayı temizleyin.
 settings-account-storage = Depolama

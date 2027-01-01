@@ -1,5 +1,12 @@
 # Maille değişiklikleri
 
+## 0.3.2
+
+- Ayarlar → Hesaplar listesinde her adresin yanındaki klasör düğmesi, o hesabın yerel verilerini açar. Windows’ta Hesaplar altında e-posta adresiyle oluşturulan klasör bağlantıları mevcut arşivi kullanır. Hesap listeden kaldırıldığında bağlantı da kaldırılır. Bağlantı kullanılamıyorsa düğme asıl klasörü açar.
+- Başarıyla gönderilen iletilerin Kime, Bilgi ve Gizli alıcıları otomatik tamamlamada öncelik kazanır. Başka bir bağlı hesaba yazıldığında o adres de önerilebilir. Adresin nokta, kısa çizgi, alt çizgi ve artı işaretinden sonraki bölümüyle arama yapılabilir.
+- Dolu öneri defterinde tüm adresleri kopyalayıp sıralama kaldırıldı. Ekranda yinelenen kayıtların aynı öneriyi tekrar tekrar öne çıkarması önlendi.
+- Büyük sistem rehberlerinde adresle arama ve ilk fotoğraf kaydı hızlandırıldı.
+
 ## 0.3.1
 
 - Windows 10 ve 11’de en üst pencere başlık çubuğunun arka planı #DAE2F9 oldu. Yüksek karşıtlık açıkken Windows renkleri kullanılır.

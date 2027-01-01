@@ -2,7 +2,7 @@
 name = "maille"
 # `src/bin/maille-mcp.rs` is the assistants' helper; `cargo run` runs the app.
 default-run = "maille"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 # GPUI 0.3 follows the latest stable Rust.
 rust-version = "1.100"
@@ -105,6 +105,7 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 [target.'cfg(target_os = "windows")'.dependencies]
 # `hold_main_thread_tasks` (Maille's patch, patches/gpui.patch), for the editor's WebView2.
 gpui_platform_windows = "0.3.0"
+junction = "1"
 webview2-com = "0.39"
 # The macro that makes Maille's COM class for toast clicks (`#[implement]`, in
 # src/notify_windows.rs) names this crate itself; the same version `windows` uses.

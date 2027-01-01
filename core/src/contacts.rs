@@ -88,6 +88,9 @@ struct Known {
     /// When the user wrote to them (milliseconds since the epoch), newest first.
     #[serde(default)]
     sent: Vec<i64>,
+    // Only successful local submissions qualify, never dates supplied by incoming mail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_direct: Option<i64>,
     /// When they were in mail the user got.
     #[serde(default)]
     seen: Vec<i64>,
@@ -141,10 +144,16 @@ impl Known {
     /// Higher for people written to, and for recent mail.
     fn score(&self, now: i64) -> f64 {
         let weight = |at: &i64| 1.0 / (1.0 + ((now - at).max(0) as f64 / DAY_MS) / 60.0);
-        4.0 * self.sent.iter().map(weight).sum::<f64>() + self.seen.iter().map(weight).sum::<f64>()
+        let recent = self.last_direct.map_or(0.0, |at| {
+            48.0 / (1.0 + now.saturating_sub(at).max(0) as f64 / (7.0 * DAY_MS))
+        });
+        recent
+            + 4.0 * self.sent.iter().map(weight).sum::<f64>()
+            + self.seen.iter().map(weight).sum::<f64>()
     }
 
     fn merge(&mut self, other: &Known) {
+        self.last_direct = self.last_direct.max(other.last_direct);
         for at in &other.sent {
             self.note("", false, Kind::Sent, *at);
         }
@@ -207,14 +216,20 @@ impl Book {
         if self.people.len() <= MOST_PEOPLE {
             return false;
         }
-        let mut scored: Vec<(f64, String)> = self
+        let mut scored: Vec<_> = self
             .people
             .iter()
-            .map(|(address, known)| (known.score(now), address.clone()))
+            .map(|(address, known)| (known.score(now), address))
             .collect();
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (_, first, rest) = scored.select_nth_unstable_by(MOST_PEOPLE, |a, b| {
+            b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1))
+        });
+        let evicted: Vec<_> = std::iter::once(&*first)
+            .chain(rest.iter())
+            .map(|(_, a)| (*a).clone())
+            .collect();
         let mut wrote = false;
-        for (_, address) in scored.into_iter().skip(MOST_PEOPLE) {
+        for address in evicted {
             let gone = self.people.remove(&address);
             wrote |= gone.is_some_and(|known| !known.sent.is_empty());
         }
@@ -344,7 +359,13 @@ pub fn rank_allowed<'a>(
             add(person, score * weight, false);
         }
     }
+    // Repeated rows in the open folder and cached pages are one hint, not a
+    // popularity counter. Fold each distinct address/name pair only once.
+    let mut unique = std::collections::HashSet::new();
     for person in seen {
+        if !unique.insert((person.address.as_str(), person.name.as_str())) {
+            continue;
+        }
         // A row also names people nothing can be written to from here (`jürgen@müller.de`).
         if matches(person, token)
             && !automated(&person.address)
@@ -461,9 +482,13 @@ fn matches_folded(address: &str, name: &str, token: &str) -> bool {
     address.starts_with(token)
         || name.starts_with(token)
         || name.split_whitespace().any(|w| w.starts_with(token))
-        || address
-            .split_once('@')
-            .is_some_and(|(_, domain)| domain.starts_with(token))
+        || address.split_once('@').is_some_and(|(local, domain)| {
+            domain.starts_with(token)
+                || local
+                    .split(['.', '-', '_', '+'])
+                    .skip(1)
+                    .any(|word| word.starts_with(token))
+        })
 }
 
 pub fn now_ms() -> i64 {
@@ -616,6 +641,14 @@ impl Contacts {
     }
 
     pub fn learn(&self, mets: &[Met]) {
+        self.learn_inner(mets, false);
+    }
+
+    fn learn_sent(&self, outgoing: &Outgoing) {
+        self.learn_inner(&[sent_met(outgoing)], true);
+    }
+
+    fn learn_inner(&self, mets: &[Met], direct: bool) {
         if mets.is_empty() {
             return;
         }
@@ -623,7 +656,16 @@ impl Contacts {
         let State { book, me, .. } = &mut *state;
         let (mut changed, mut wrote) = (false, false);
         for met in mets {
-            let learnt = book.learn(met, me);
+            let mut learnt = book.learn(met, me);
+            if direct {
+                for person in met.to.iter().chain(&met.cc) {
+                    if let Some(known) = book.people.get_mut(&person.address.trim().to_lowercase())
+                    {
+                        known.last_direct = Some(met.timestamp_ms);
+                        learnt = true;
+                    }
+                }
+            }
             changed |= learnt;
             // Only mail the user sent can make someone one they wrote to.
             wrote |= learnt
@@ -641,8 +683,9 @@ impl Contacts {
         // the fill of older mail several times a second: not all of the book each time. What
         // waits goes with the next mail listed or read. Who the user writes to never waits.
         let background = crate::quota::current() == crate::quota::Priority::Background;
-        let waits =
-            (background || !wrote) && state.saved.is_some_and(|at| at.elapsed() < SAVED_EVERY);
+        let waits = !direct
+            && (background || !wrote)
+            && state.saved.is_some_and(|at| at.elapsed() < SAVED_EVERY);
         if state.unsaved && !waits {
             Self::save(&mut state);
         }
@@ -835,11 +878,11 @@ impl crate::sorting::Knows for Contacts {
 
 /// The people of a message just sent from the account.
 fn sent_met(outgoing: &Outgoing) -> Met {
-    let mut cc = mail::people(&outgoing.cc);
-    cc.extend(mail::people(&outgoing.bcc));
+    let mut cc = mail::outgoing_people(&outgoing.cc);
+    cc.extend(mail::outgoing_people(&outgoing.bcc));
     Met {
         from: Person::default(),
-        to: mail::people(&outgoing.to),
+        to: mail::outgoing_people(&outgoing.to),
         cc,
         timestamp_ms: now_ms(),
         sent: true,
@@ -1138,7 +1181,7 @@ impl<P: Provider> Provider for Learning<P> {
     }
     fn send_draft(&self, id: &str, outgoing: &Outgoing) -> Result<()> {
         self.inner.send_draft(id, outgoing)?;
-        self.contacts.learn(&[sent_met(outgoing)]);
+        self.contacts.learn_sent(outgoing);
         Ok(())
     }
     fn keep_as_draft(&self, id: Option<&str>, outgoing: &Outgoing) -> Result<SavedDraft> {
@@ -1168,12 +1211,12 @@ impl<P: Provider> Provider for Learning<P> {
         outgoing: &Outgoing,
     ) -> Result<crate::mail::SentCopy> {
         let copy = self.inner.send_with_copy(draft, outgoing)?;
-        self.contacts.learn(&[sent_met(outgoing)]);
+        self.contacts.learn_sent(outgoing);
         Ok(copy)
     }
     fn send_message(&self, outgoing: &Outgoing) -> Result<()> {
         self.inner.send_message(outgoing)?;
-        self.contacts.learn(&[sent_met(outgoing)]);
+        self.contacts.learn_sent(outgoing);
         Ok(())
     }
     fn delete_thread(&self, id: &str) -> Result<()> {
@@ -2234,6 +2277,60 @@ mod tests {
             addresses(&learning.contacts.suggest("ana")),
             ["ana@example.com"]
         );
+    }
+
+    #[test]
+    fn direct_recipients_survive_a_full_book_and_restart() {
+        let store = Arc::new(Store::temp());
+        let client = wrap(Fake::default(), "me@example.com");
+        client.keep_rows_in(&store);
+        let contacts = contacts_of(&*client);
+        {
+            let mut state = contacts.state.lock().unwrap();
+            let now = now_ms();
+            for i in 0..MOST_PEOPLE {
+                state.book.people.insert(
+                    format!("team{i}@example.com"),
+                    Known {
+                        sent: (0..8).map(|n| now - n).collect(),
+                        ..Known::default()
+                    },
+                );
+            }
+        }
+        let outgoing = Outgoing {
+            to: r#""Team; A" <team.yilmaz@example.com>; second@example.com"#.into(),
+            cc: "copy@example.com".into(),
+            bcc: "hidden@example.com".into(),
+            ..Outgoing::default()
+        };
+        client.send_with_copy(None, &outgoing).unwrap();
+        let check = |contacts: &Contacts| {
+            assert_eq!(
+                contacts.suggest("team")[0].0.address,
+                "team.yilmaz@example.com"
+            );
+            for (token, address) in [
+                ("yil", "team.yilmaz@example.com"),
+                ("sec", "second@example.com"),
+                ("cop", "copy@example.com"),
+                ("hid", "hidden@example.com"),
+            ] {
+                assert_eq!(addresses(&contacts.suggest(token)), [address]);
+            }
+            assert_eq!(
+                contacts.state.lock().unwrap().book.people.len(),
+                MOST_PEOPLE
+            );
+        };
+        check(contacts);
+        assert!(crate::store::flush_store(
+            &store,
+            Instant::now() + Duration::from_secs(10)
+        ));
+        let again = wrap(Fake::default(), "me@example.com");
+        again.keep_rows_in(&store);
+        check(contacts_of(&*again));
     }
 
     #[test]

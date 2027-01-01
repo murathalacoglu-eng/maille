@@ -2057,12 +2057,23 @@ pub(crate) fn people(list: &str) -> Vec<Person> {
 /// Everyone in an address list, split on commas that are not inside quotes, whether or not
 /// their address is one `people` keeps.
 pub(crate) fn listed(list: &str) -> Vec<Person> {
+    listed_with(list, false)
+}
+
+pub(crate) fn outgoing_people(list: &str) -> Vec<Person> {
+    listed_with(list, true)
+        .into_iter()
+        .filter(|p| is_address(&p.address))
+        .collect()
+}
+
+fn listed_with(list: &str, semicolons: bool) -> Vec<Person> {
     let mut parts = Vec::new();
     let (mut start, mut quoted) = (0, false);
     for (i, c) in list.char_indices() {
         match c {
             '"' => quoted = !quoted,
-            ',' if !quoted => {
+            ',' | ';' if !quoted && (semicolons || c == ',') => {
                 parts.push(&list[start..i]);
                 start = i + 1;
             }

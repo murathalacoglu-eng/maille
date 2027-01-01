@@ -495,6 +495,30 @@ fn sidebar_search_reaches_shortcuts_hidden_by_a_previous_filter() {
 }
 
 #[test]
+fn account_folder_buttons_are_available_even_for_an_inactive_account() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, ids, maille, cx) = launched_with(
+        &mut app,
+        &[
+            server_with("me@work.example", "w1"),
+            server_with("me@home.example", "h1"),
+        ],
+    );
+    maille.update(cx, |n, _| {
+        n.settings.off_accounts.insert(ids[0].clone());
+    });
+    let settings = open_settings(&maille, cx);
+    let mut scx = VisualTestContext::from_window(settings.into(), &cx.cx);
+    settings
+        .update(cx, |s, _, cx| s.show(Tab::Accounts, None, cx))
+        .unwrap();
+    settle(&mut scx, 2);
+    let first = scx.debug_bounds("account-folder-0").unwrap();
+    let second = scx.debug_bounds("account-folder-1").unwrap();
+    assert_ne!(first.center(), second.center());
+}
+
+#[test]
 fn sidebar_search_leaves_an_account_page_and_skips_disabled_accounts() {
     let mut app = gpui::TestAppContext::single();
     let (_one, ids, maille, cx) = launched_with(

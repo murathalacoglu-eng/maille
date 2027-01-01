@@ -5721,8 +5721,11 @@ impl Maille {
                     }
                     // Typed in the field, or already a pill in To, Cc or Bcc.
                     let present: Vec<String> = text
+                        .rsplit_once([',', ';'])
+                        .map_or("", |(complete, _)| complete)
                         .split([',', ';'])
-                        .map(|p| p.trim().to_lowercase())
+                        .filter(|p| !p.trim().is_empty())
+                        .map(|p| mail::address_of(p).to_lowercase())
                         .chain(
                             self.compose
                                 .iter()
@@ -5749,23 +5752,29 @@ impl Maille {
     /// The people whose name, address or domain starts with `token`, best first: from
     /// what each account's connection learnt of the people it writes with (`contacts.rs`),
     /// the account the message is written from counting double, from Apple Contacts while
-    /// it is on (first, with the name saved there), and from the mail open on screen. Never
-    /// the user's own addresses, nor anyone already in the field. Memory only.
+    /// it is on (first, with the name saved there), and from the mail open on screen.
+    /// Keep the sending identity hidden. Other configured accounts are valid recipients
+    /// if this sender has actually written to them.
     pub(super) fn match_contacts(&self, token: &str, present: &[String]) -> Vec<mail::Person> {
         let from = self
             .compose
             .as_ref()
-            .and_then(|c| c.account.clone())
-            .unwrap_or_else(|| self.account_id.clone());
-        let mine: Vec<String> = self
-            .settings
-            .accounts
-            .iter()
-            .flat_map(|a| a.addresses())
-            .map(str::to_lowercase)
-            .chain(std::iter::once(self.account.to_lowercase()))
-            .filter(|a| !a.is_empty())
-            .collect();
+            .and_then(|c| c.account.as_deref())
+            .unwrap_or(&self.account_id);
+        let sender = self.client_for(Some(from));
+        let book = sender.as_ref().and_then(|c| c.contacts());
+        let mut mine = Vec::new();
+        for account in &self.settings.accounts {
+            for address in account.addresses() {
+                let address = address.to_lowercase();
+                if account.id == from || !book.is_some_and(|b| b.wrote_to(&address)) {
+                    mine.push(address);
+                }
+            }
+        }
+        if self.account_id == from && !self.account.is_empty() {
+            mine.push(self.account.to_lowercase());
+        }
         let connections = self
             .connection
             .iter()
@@ -5782,16 +5791,9 @@ impl Maille {
         // Apple Contacts, while it is on: they count for more and give the name shown.
         let saved = crate::system_contacts::matches(token, crate::contacts::SHOWN * 4);
         let hidden = &self.settings.dismissed_suggestions;
-        crate::contacts::rank_allowed(
-            token,
-            &from,
-            saved,
-            books,
-            seen,
-            &mine,
-            present,
-            |address| hidden.is_empty() || !hidden.contains(&suggest_popup::address_key(address)),
-        )
+        crate::contacts::rank_allowed(token, from, saved, books, seen, &mine, present, |address| {
+            hidden.is_empty() || !hidden.contains(&suggest_popup::address_key(address))
+        })
     }
 
     /// Puts the chosen suggestion in place of what was being typed.
@@ -10932,6 +10934,38 @@ mod window_tests {
             assert_eq!(c.marking, None);
             assert!(c.marking_org.is_empty());
             assert_eq!(c.marking_labels.get(3), crate::classification::LABELS[3]);
+        });
+    }
+
+    #[test]
+    fn sending_to_another_configured_account_makes_it_a_suggestion() {
+        let fake = Fake::new("me@example.com");
+        let client = crate::contacts::wrap(ForwardGone(fake.clone()), "me@example.com");
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in_to(&mut app, "me@example.com", client);
+        maille.update(cx, |n, _| {
+            n.settings.accounts.push(crate::app::app_tests::account(
+                "aabb",
+                "other@example.com",
+                None,
+            ));
+            assert!(n.match_contacts("other", &[]).is_empty());
+        });
+        write_new(cx, "other@example.com", "Lunch", "Tomorrow");
+        cx.simulate_keystrokes("secondary-enter");
+        let undo = undo_time(&maille, cx);
+        wait(cx, undo);
+        assert_eq!(sent(&fake).len(), 1);
+        maille.read_with(cx, |n, _| {
+            assert!(n.match_contacts("me@", &[]).is_empty());
+            assert_eq!(
+                n.match_contacts("other", &[])[0].address,
+                "other@example.com"
+            );
+            assert!(
+                n.match_contacts("other", &["other@example.com".into()])
+                    .is_empty()
+            );
         });
     }
 

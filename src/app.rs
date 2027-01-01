@@ -110,6 +110,9 @@ pub(crate) mod field_menu;
 mod menus;
 use menus::*;
 
+#[path = "account_folders.rs"]
+mod account_folders;
+
 #[path = "accounts.rs"]
 mod accounts;
 
@@ -2694,6 +2697,7 @@ impl Maille {
         // A switch to JMAP that a quit or crash cut short: the account it left behind goes.
         if !sample {
             add_account::finish_interrupted_switch(&settings);
+            account_folders::refresh(&settings.accounts, cx);
             // Signature pictures taken out or changed in an earlier run.
             settings.forget_unused_pictures();
         }
@@ -5076,6 +5080,7 @@ impl Maille {
         spaces::sync_space_keys(self.spaces_shown(), cx);
         crate::data::note_picked_tones(&self.settings);
         // Written on the settings thread, newest last; quitting waits for it.
+        account_folders::refresh(&self.settings.accounts, cx);
         if crate::settings::save(&self.settings).is_err() {
             eprintln!("maille: could not save settings");
         }

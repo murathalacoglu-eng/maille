@@ -4415,6 +4415,7 @@ impl SettingsWindow {
                 let rose = t.rose;
                 let hover = t.hover;
                 let edit_for = account.id.clone();
+                let folder_for = (account.id.clone(), account.email.clone());
                 let flip_for = account.id.clone();
                 // The last account on stays on: its switch is dimmed and says so.
                 let last_on = on && on_count < 2;
@@ -4467,6 +4468,48 @@ impl SettingsWindow {
                                 }),
                         )
                     })
+                    .child(
+                        div()
+                            .id(("account-folder", i))
+                            .debug_selector(move || format!("account-folder-{i}"))
+                            .role(Role::Button)
+                            .aria_description(account.email.clone())
+                            .stop(self.stops.get(("account-folder", i), cx), t)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(dp(30.))
+                            .rounded(dp(8.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .labelled_tip(t.dark, t!("settings-account-folder"), "")
+                            .child(icon("folder", 16., t.text3))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if !this
+                                    .owner
+                                    .read(cx)
+                                    .settings
+                                    .accounts
+                                    .iter()
+                                    .any(|a| a.id == folder_for.0 && a.email == folder_for.1)
+                                {
+                                    return;
+                                }
+                                if let Some(path) =
+                                    super::account_folders::open_path(&folder_for.0, &folder_for.1)
+                                {
+                                    cx.open_with_system(&path);
+                                } else {
+                                    let _ = window.prompt(
+                                        gpui::PromptLevel::Warning,
+                                        &t!("settings-account-folder"),
+                                        Some(&t!("settings-account-folder-missing")),
+                                        &[t!("settings-account-folder-ok").to_string().as_str()],
+                                        cx,
+                                    );
+                                }
+                            })),
+                    )
                     // Its page: name, colour, and signing in again. Turned off, it has none
                     // (signing in would connect it): room is kept, so the buttons line up.
                     .when(on, |d| {

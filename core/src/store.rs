@@ -1174,6 +1174,11 @@ fn key_user(account: &str) -> Result<String> {
     })
 }
 
+/// The account's existing data location. Does not open the keychain or read any records.
+pub fn account_dir(account: &str) -> Result<PathBuf> {
+    default_dir(account)
+}
+
 fn default_dir(account: &str) -> Result<PathBuf> {
     if !crate::mail::is_account_id(account) {
         bail!("unexpected account id");

@@ -195,6 +195,29 @@ impl Contact {
     /// count for a little less.
     fn scores(&self, query: &str, words: &[&str]) -> Vec<(usize, f64)> {
         use crate::contacts::fold;
+        // All kept addresses are already lowercase ASCII. Most cards don't
+        // contain an @ in any name field, so an address query can skip all
+        // name normalization and token allocations for those cards.
+        if words.len() == 1
+            && query.contains('@')
+            && [
+                &self.name,
+                &self.given,
+                &self.family,
+                &self.nickname,
+                &self.organization,
+            ]
+            .iter()
+            .all(|field| !field.contains('@'))
+        {
+            return self
+                .emails
+                .iter()
+                .enumerate()
+                .filter(|(_, email)| email.address.starts_with(query))
+                .map(|(i, _)| (i, if i == 0 { 3.0 } else { 3.0 * 0.9 }))
+                .collect();
+        }
         let name = fold(&self.name);
         let nickname = fold(&self.nickname);
         let organization = fold(&self.organization);
@@ -227,7 +250,7 @@ impl Contact {
             .iter()
             .enumerate()
             .map(|(at, email)| {
-                let address = fold(&email.address);
+                let address = &email.address;
                 let address = if words.len() == 1 && address.starts_with(query) {
                     3.0
                 } else if words.len() == 1
@@ -357,10 +380,41 @@ impl SystemBook {
         }
         let existing = self.store.names(THUMBNAIL_PREFIX);
         let present: HashSet<&str> = existing.iter().map(String::as_str).collect();
-        for (name, bytes) in &thumbnails {
-            if !present.contains(name.as_str()) {
+        // Thumbnails have distinct, content-based names. On a large initial
+        // import overlap a few independent writes, keeping the old book until
+        // every write succeeds. Small updates stay on the current thread.
+        let pending: Vec<_> = thumbnails
+            .iter()
+            .filter(|(name, _)| !present.contains(name.as_str()))
+            .collect();
+        let save = |items: &[&(String, Vec<u8>)]| -> Result<()> {
+            for (name, bytes) in items {
                 self.store.save(name, &STANDARD.encode(bytes))?;
             }
+            Ok(())
+        };
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        if pending.len() < 256 || workers == 1 {
+            save(&pending)?;
+        } else {
+            std::thread::scope(|scope| -> Result<()> {
+                let mut groups = pending.chunks(pending.len().div_ceil(workers));
+                let first = groups.next().unwrap();
+                let mut handles = Vec::new();
+                for items in groups {
+                    match std::thread::Builder::new().spawn_scoped(scope, move || save(items)) {
+                        Ok(handle) => handles.push(handle),
+                        Err(_) => save(items)?,
+                    }
+                }
+                save(first)?;
+                for handle in handles {
+                    handle
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("contact thumbnail worker failed"))??;
+                }
+                Ok(())
+            })?;
         }
         let loaded = Loaded::new(Kept { entries });
         self.store.save(BOOK, &loaded.kept)?;
