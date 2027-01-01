@@ -88,3 +88,9 @@ sidebar-counting = 正在统计邮件
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = 正在将邮件保存到这台电脑，以便无需服务器也能打开和搜索
 sidebar-downloaded = 邮件已下载
+
+sidebar-tasks = 待办
+sidebar-reading = 待读
+sidebar-reading-detail = 未读邮件
+sidebar-flagged-detail = 加星标的未读邮件
+sidebar-bin = 垃圾箱

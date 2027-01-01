@@ -604,6 +604,11 @@ impl Maille {
                     t!("palette-all-inboxes").to_string(),
                     String::new(),
                 ),
+                SidebarRow::Filter(filter) => (
+                    filter.icon(),
+                    filter.title().to_string(),
+                    filter.detail().to_string(),
+                ),
                 SidebarRow::Smart(id) => {
                     let mut all = crate::smart_mailboxes::all().into_iter();
                     let Some(mailbox) = all.find(|m| m.id == *id) else {

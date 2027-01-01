@@ -5564,7 +5564,7 @@ impl SettingsWindow {
             "sidebar-show-22",
             "sidebar-show-23",
         ];
-        let (entries, hidden_row, titles_in_view) = {
+        let (entries, prefs) = {
             let owner = self.owner.read(cx);
             let bar = owner.sidebar_now();
             let entries: Vec<(Listed, SharedString, bool, bool)> = ["split", "mailbox"]
@@ -5580,7 +5580,7 @@ impl SettingsWindow {
                 })
                 .collect();
             let prefs = owner.sidebar_prefs;
-            (entries, prefs.hidden_row, prefs.titles_in_view)
+            (entries, prefs)
         };
         let mut rows = Vec::new();
         for (index, (listed, title, shown, can)) in entries.into_iter().enumerate() {
@@ -5614,6 +5614,39 @@ impl SettingsWindow {
                 .spoken(title.clone(), ""),
             ));
         }
+        let (hidden_row, titles_in_view) = (prefs.hidden_row, prefs.titles_in_view);
+        let quick_folders = self.toggle(
+            t,
+            setting!(
+                Appearance,
+                "quick-folders",
+                "settings-quick-folders",
+                "settings-quick-folders-detail",
+                keywords = ["sidebar", "folders", "search", "forest"]
+            ),
+            prefs.quick_folders,
+            cx,
+            |n| {
+                n.sidebar_prefs.quick_folders = !n.sidebar_prefs.quick_folders;
+                crate::sidebar_prefs::save(n.sidebar_prefs);
+            },
+        );
+        let forest_sidebar = self.toggle(
+            t,
+            setting!(
+                Appearance,
+                "forest-sidebar",
+                "settings-forest-sidebar",
+                "settings-forest-sidebar-detail",
+                keywords = ["sidebar", "folders", "search", "forest"]
+            ),
+            prefs.forest_sidebar,
+            cx,
+            |n| {
+                n.sidebar_prefs.forest_sidebar = !n.sidebar_prefs.forest_sidebar;
+                crate::sidebar_prefs::save(n.sidebar_prefs);
+            },
+        );
         let row_switch = self.toggle(
             t,
             setting!(
@@ -5661,7 +5694,11 @@ impl SettingsWindow {
                 group(t, None, rows),
                 cx,
             ),
-            group(t, None, vec![titles_switch, row_switch]),
+            group(
+                t,
+                None,
+                vec![quick_folders, forest_sidebar, titles_switch, row_switch],
+            ),
         ]
     }
 
@@ -6783,7 +6820,8 @@ impl SettingsWindow {
                 setting!(
                     Composing,
                     "classification-org",
-                    "settings-classification-org"
+                    "settings-classification-org",
+                    target_id = |_| "classification".into()
                 ),
                 |_| {
                     div()
@@ -6808,7 +6846,12 @@ impl SettingsWindow {
                 setting!(
                     Composing,
                     "classification-inherit",
-                    "settings-classification-inherit"
+                    "settings-classification-inherit",
+                    target_id = |n| if n.settings.classification == 0 {
+                        "classification".into()
+                    } else {
+                        "classification-inherit".into()
+                    }
                 ),
                 inherit,
                 cx,

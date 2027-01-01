@@ -1078,3 +1078,8 @@ settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
 settings-marking-labels = Classification labels
 settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
+
+settings-quick-folders = Hurtige mapper
+settings-quick-folders-detail = Vis ofte brugte mapper først og søgning over beskedlisten.
+settings-forest-sidebar = Skovtema
+settings-forest-sidebar-detail = Mørkegrøn baggrund og lyse ikoner i sidepanelet.

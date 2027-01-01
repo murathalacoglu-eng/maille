@@ -97,3 +97,9 @@ sidebar-counting = Tæller mail
 sidebar-downloading-percent = { $percent } %
 sidebar-downloading-tip = Din mail gemmes på denne computer, så den kan åbnes og søges i uden serveren
 sidebar-downloaded = Mail hentet
+
+sidebar-tasks = Opgaver
+sidebar-reading = Til læsning
+sidebar-reading-detail = Ulæste beskeder
+sidebar-flagged-detail = Ulæste beskeder med stjerne
+sidebar-bin = Papirkurv

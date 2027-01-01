@@ -1078,3 +1078,8 @@ settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
 settings-marking-labels = Classification labels
 settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
+
+settings-quick-folders = Snelle toegang
+settings-quick-folders-detail = Toon veelgebruikte mappen eerst en het zoekveld boven de berichtenlijst.
+settings-forest-sidebar = Bosthema
+settings-forest-sidebar-detail = Donkergroene achtergrond en lichte pictogrammen in de zijbalk.

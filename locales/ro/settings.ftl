@@ -1100,3 +1100,8 @@ settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
 settings-marking-labels = Classification labels
 settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
+
+settings-quick-folders = Acces rapid
+settings-quick-folders-detail = Arată mai întâi dosarele frecvente și căutarea deasupra listei de mesaje.
+settings-forest-sidebar = Temă de pădure
+settings-forest-sidebar-detail = Fundal verde închis și pictograme deschise în bara laterală.

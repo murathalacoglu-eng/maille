@@ -8,6 +8,20 @@ runs every unit test. They use sample data and `example.com` addresses, and neve
 mailbox. `i18n::tests` checks every language against English (`locales/`): the same messages and `{ $variables }`,
 each drawn without an error on macOS, Windows and Linux, and every `t!` key in the code present in English.
 
+## Quick folders
+
+The sidebar tests exercise both the classic layout and quick folders with simulated
+mailboxes. They check keyboard order, virtualized folders, click targets, search scope,
+screen reader labels and the position of the last shortcut in a short window.
+
+```sh
+cargo test --locked --bin maille -- --test-threads=1 app::sidebar:: app::sidebar_docks:: keyboard::tests:: sidebar_prefs::tests:: app::smart_mailbox_tests:: app::palette:: app::a11y_tests:: app::flow_tests::switch_account:: app::flow_tests::search::
+```
+
+For release-mode tests, pass `--release --config profile.release.package.gpui.debug-assertions=true --config profile.release.package.gpui-macros.debug-assertions=true` before `--`.
+Both crates need debug assertions to record element bounds during tests. The normal
+installer build uses neither override.
+
 ## User flows
 
 `src/flow_tests.rs` plays what a user does, step by step, in the whole app: real clicks (found by role and name, as a

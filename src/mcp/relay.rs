@@ -207,7 +207,7 @@ fn start_maille() -> Result<(), String> {
 /// handle opened without it Windows runs one call at a time: the read waiting for the app's
 /// answer would hold back the request it answers, and both would wait for good.
 #[cfg(windows)]
-struct PipeFile(std::sync::Arc<std::fs::File>);
+pub(super) struct PipeFile(std::sync::Arc<std::fs::File>);
 
 #[cfg(windows)]
 impl PipeFile {

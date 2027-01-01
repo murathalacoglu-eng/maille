@@ -88,3 +88,9 @@ sidebar-counting = メールを数えています
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = サーバーなしでも開いたり検索したりできるよう、メールをこのコンピュータに保存しています
 sidebar-downloaded = メールのダウンロード完了
+
+sidebar-tasks = タスク
+sidebar-reading = あとで読む
+sidebar-reading-detail = 未読メール
+sidebar-flagged-detail = スター付きの未読メール
+sidebar-bin = ゴミ箱

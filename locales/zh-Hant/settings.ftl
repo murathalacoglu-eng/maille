@@ -1053,3 +1053,8 @@ settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
 settings-marking-labels = Classification labels
 settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
+
+settings-quick-folders = 快速資料夾
+settings-quick-folders-detail = 常用資料夾置頂，搜尋框顯示在郵件清單上方。
+settings-forest-sidebar = 森林主題
+settings-forest-sidebar-detail = 側邊欄使用深綠色背景和淺色圖示。

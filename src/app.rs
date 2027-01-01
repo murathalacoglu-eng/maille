@@ -4192,7 +4192,9 @@ impl Maille {
                 View::Label(_) => self.label_title(view, self.label_holders(true)),
                 base => self.title(base),
             },
-            View::Inbox if self.is_demo() => t!("app-view-important"),
+            View::Inbox if self.is_demo() && !self.sidebar_prefs.quick_folders => {
+                t!("app-view-important")
+            }
             View::Inbox => t!("app-view-inbox"),
             View::Primary => t!("app-view-primary"),
             View::Priority => t!("app-view-important"),
@@ -4202,20 +4204,25 @@ impl Maille {
             View::Other => t!("app-view-other"),
             View::Starred => t!("app-view-starred"),
             View::Snoozed => t!("app-view-snoozed"),
+            View::Reminders if self.sidebar_prefs.quick_folders => t!("sidebar-tasks"),
             View::Reminders => t!("app-view-reminders"),
             View::Scheduled => t!("app-view-scheduled"),
             View::Screener => t!("app-view-screener"),
             View::Files => t!("app-view-files"),
             View::Drafts => t!("app-view-drafts"),
             View::Sent => t!("app-view-sent"),
+            View::Done if self.sidebar_prefs.quick_folders => t!("app-view-archive"),
             View::Done => t!("app-view-done"),
             View::AllMail => t!("app-view-all-mail"),
             View::Important => t!("app-view-important"),
             View::Spam => t!("app-view-spam"),
+            View::Trash if self.sidebar_prefs.quick_folders => t!("sidebar-bin"),
             View::Trash => t!("app-view-trash"),
             View::Search => match self.smart_shown() {
                 Some(mailbox) => mailbox.name.clone().into(),
-                None => t!("app-view-search"),
+                None => self
+                    .quick_filter()
+                    .map_or_else(|| t!("app-view-search"), |f| f.title()),
             },
             View::Label(_) => self.label_title(view, self.label_holders(false)),
         }

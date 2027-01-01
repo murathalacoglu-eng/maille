@@ -91,3 +91,9 @@ sidebar-counting = Počítání pošty
 sidebar-downloading-percent = { $percent } %
 sidebar-downloading-tip = Pošta se ukládá do tohoto počítače, aby šla otevřít a prohledat bez serveru
 sidebar-downloaded = Pošta stažena
+
+sidebar-tasks = Úkoly
+sidebar-reading = K přečtení
+sidebar-reading-detail = Nepřečtené zprávy
+sidebar-flagged-detail = Nepřečtené zprávy s hvězdičkou
+sidebar-bin = Koš

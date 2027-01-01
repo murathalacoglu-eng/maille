@@ -97,3 +97,9 @@ sidebar-counting = Contando e-mails
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = Os e-mails são salvos neste computador para abrir e pesquisar sem o servidor
 sidebar-downloaded = E-mails baixados
+
+sidebar-tasks = Tarefas
+sidebar-reading = Para ler
+sidebar-reading-detail = Mensagens não lidas
+sidebar-flagged-detail = Mensagens com estrela não lidas
+sidebar-bin = Lixeira

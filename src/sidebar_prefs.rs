@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SidebarPrefs {
+    /// Place the frequent destinations together and search above the message list.
+    pub quick_folders: bool,
+    /// Use the evergreen backdrop independently of the mail and reader theme.
+    pub forest_sidebar: bool,
     /// A section with hidden mailboxes ends with a row saying how many ("4 hidden"), to
     /// show them for now. Off, they come back from Settings › Appearance › Sidebar, or a
     /// right-click on the row while it is there.
@@ -22,8 +26,10 @@ pub struct SidebarPrefs {
 impl Default for SidebarPrefs {
     fn default() -> Self {
         SidebarPrefs {
+            quick_folders: cfg!(target_os = "windows"),
+            forest_sidebar: cfg!(target_os = "windows"),
             hidden_row: true,
-            show_space_switcher: true,
+            show_space_switcher: !cfg!(target_os = "windows"),
             titles_in_view: true,
         }
     }
@@ -84,10 +90,22 @@ mod tests {
     }
 
     #[test]
-    fn the_space_switcher_shows_unless_turned_off() {
-        assert!(SidebarPrefs::default().show_space_switcher);
-        // Saved before there was the setting: on.
-        assert!(parse(br#"{"hidden_row":false}"#).show_space_switcher);
+    fn older_settings_pick_up_the_layout_without_overwriting_explicit_choices() {
+        let saved = parse(br#"{"show_space_switcher":true,"hidden_row":false}"#);
+        assert!(saved.show_space_switcher);
+        assert!(!saved.hidden_row);
+        assert_eq!(saved.quick_folders, cfg!(target_os = "windows"));
+        let disabled = parse(br#"{"quick_folders":false,"forest_sidebar":false}"#);
+        assert!(!disabled.quick_folders && !disabled.forest_sidebar);
+        assert_eq!(parse(&serde_json::to_vec(&disabled).unwrap()), disabled);
+    }
+
+    #[test]
+    fn the_space_switcher_respects_its_default_and_saved_value() {
+        assert_eq!(
+            parse(b"{}").show_space_switcher,
+            !cfg!(target_os = "windows")
+        );
         assert!(!parse(br#"{"show_space_switcher":false}"#).show_space_switcher);
     }
 }

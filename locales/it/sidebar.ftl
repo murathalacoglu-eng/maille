@@ -97,3 +97,9 @@ sidebar-counting = Conteggio della posta
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = La posta viene salvata su questo computer per aprirla e cercarla senza il server
 sidebar-downloaded = Posta scaricata
+
+sidebar-tasks = Da fare
+sidebar-reading = Da leggere
+sidebar-reading-detail = Messaggi non letti
+sidebar-flagged-detail = Messaggi speciali non letti
+sidebar-bin = Cestino

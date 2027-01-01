@@ -1142,3 +1142,8 @@ settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
 settings-marking-labels = Classification labels
 settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
+
+settings-quick-folders = Швидкий доступ
+settings-quick-folders-detail = Часті папки вгорі, пошук над списком листів.
+settings-forest-sidebar = Лісова тема
+settings-forest-sidebar-detail = Темно-зелене тло та світлі піктограми на бічній панелі.

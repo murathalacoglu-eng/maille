@@ -4,7 +4,47 @@
 use super::drag_threads::{self, DraggedThreads};
 use super::*;
 
+impl keyboard::QuickFilter {
+    pub(super) fn title(self) -> SharedString {
+        match self {
+            Self::Reading => t!("sidebar-reading"),
+            Self::FlaggedUnread => t!("app-view-important"),
+        }
+    }
+
+    pub(super) fn detail(self) -> SharedString {
+        match self {
+            Self::Reading => t!("sidebar-reading-detail"),
+            Self::FlaggedUnread => t!("sidebar-flagged-detail"),
+        }
+    }
+
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            Self::Reading => "book-open",
+            Self::FlaggedUnread => "tag",
+        }
+    }
+}
+
 impl Maille {
+    pub(super) fn quick_filter(&self) -> Option<keyboard::QuickFilter> {
+        use keyboard::QuickFilter::*;
+        if !self.sidebar_prefs.quick_folders
+            || self.mailbox.base() != View::Search
+            || self.smart_shown().is_some()
+        {
+            return None;
+        }
+        let query = self.typed_query();
+        [Reading, FlaggedUnread].into_iter().find(|filter| {
+            query == filter.query()
+                && (*filter == Reading
+                    || (self.non_gmail_sidebar()
+                        && (self.every_mode() || !self.shown_split().contains(&View::Priority))))
+        })
+    }
+
     /// The sidebar's width now (dragged, kept in the settings).
     pub(super) fn side_w(&self) -> f32 {
         self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
@@ -407,10 +447,22 @@ impl Maille {
         }
     }
 
+    fn non_gmail_sidebar(&self) -> bool {
+        if self.every_mode() {
+            self.settings
+                .space_accounts()
+                .all(|a| a.kind() != AccountKind::Gmail)
+        } else {
+            self.own_servers()
+        }
+    }
+
     /// What the sidebar shows now, for the keyboard.
     pub(super) fn sidebar_now(&self) -> keyboard::Sidebar<'_> {
         let every = self.every_mode();
         keyboard::Sidebar {
+            quick: self.sidebar_prefs.quick_folders,
+            active_filter: self.quick_filter(),
             // The Space shown's: its rows, and ⌘1 to ⌘9.
             accounts: self
                 .settings
@@ -420,13 +472,7 @@ impl Maille {
             shown: &self.account_id,
             mailbox: self.mailbox,
             every,
-            folders: if every {
-                self.settings
-                    .space_accounts()
-                    .all(|a| a.kind() != AccountKind::Gmail)
-            } else {
-                self.own_servers()
-            },
+            folders: self.non_gmail_sidebar(),
             split: self.shown_split(),
             demo: self.is_demo(),
             labels: if every {
@@ -761,6 +807,11 @@ impl Maille {
     pub(super) fn go_to_row(&mut self, row: SidebarRow, cx: &mut Context<Self>) {
         match row {
             SidebarRow::Search => self.focus_search(cx),
+            SidebarRow::Filter(filter) => {
+                self.finder_scope = None;
+                self.search_anywhere = false;
+                self.search_unkept(filter.query(), None, cx);
+            }
             SidebarRow::AllInboxes => self.select_mailbox(View::ALL_INBOXES, cx),
             SidebarRow::Mailbox(view) => self.select_mailbox(view, cx),
             SidebarRow::Subscriptions => self.show_subscriptions(cx),
@@ -1577,6 +1628,17 @@ impl Maille {
                     .and_then(|a| a.color.as_deref()),
             )
         };
+        if self.sidebar_prefs.forest_sidebar && !t.heightened {
+            let mut forest = Theme::of(true);
+            forest.sidebar = crate::theme::c(0x082622, 1.);
+            forest.side_text =
+                [0xffffff, 0xf2faf7, 0xc3ded5, 0xa3c7bf].map(|v| crate::theme::c(v, 1.));
+            forest.violet = crate::theme::c(0x93d9ff, 1.);
+            forest.accent_text = forest.violet;
+            forest.focus = forest.violet;
+            forest.selected = crate::theme::c(0x28645a, 1.);
+            return forest.in_sidebar();
+        }
         tinted.in_sidebar()
     }
 
@@ -1696,18 +1758,21 @@ impl Maille {
             })
             .cursor(gpui::CursorStyle::IBeam)
             .on_click(cx.listener(|this, _, _, cx| this.focus_search(cx)))
-            .when(cursor == Some(&SidebarRow::Search), |d| {
-                // Out over the field's 1 pt border, inside which it would be laid out.
-                d.relative().child(
-                    reveal(
-                        self.sidebar_scroll.clone(),
-                        self.reveal_cursor.clone(),
-                        self.sidebar_margins(&SidebarRow::Search),
+            .when(
+                !self.sidebar_prefs.quick_folders && cursor == Some(&SidebarRow::Search),
+                |d| {
+                    // Out over the field's 1 pt border, inside which it would be laid out.
+                    d.relative().child(
+                        reveal(
+                            self.sidebar_scroll.clone(),
+                            self.reveal_cursor.clone(),
+                            self.sidebar_margins(&SidebarRow::Search),
+                        )
+                        .top(px(-1.))
+                        .bottom(px(-1.)),
                     )
-                    .top(px(-1.))
-                    .bottom(px(-1.)),
-                )
-            })
+                },
+            )
             .child(icon("search", 16., t.text3))
             .child(
                 div()
@@ -2324,6 +2389,141 @@ impl Maille {
             // A number of its own among the folding rows: `row_key`'s is too large to add to.
             self.fold_row("mailbox", open, 931, row)
         };
+        // Pinned destinations never take part in folding or reordering. Mail drops
+        // keep the same folder, account and draft restrictions as the regular tree.
+        let quick = bar.quick_rows();
+        // On smaller laptops keep all eleven shortcuts within reach. Use the
+        // effective window height so this also adapts to display scaling.
+        let height = self.frame.map_or(800., |f| from_screen(f.size.height));
+        let quick_height = ((height - 224.) / 11.).floor().clamp(NAV_ROW, 39.);
+        let quick_elements: Vec<AnyElement> = quick
+            .iter()
+            .enumerate()
+            .map(|(index, key)| {
+                let view = match key {
+                    SidebarRow::Mailbox(view) => Some(*view),
+                    SidebarRow::AllInboxes => Some(View::ALL_INBOXES),
+                    _ => None,
+                };
+                let (name, title, count, selected, detail) = if let Some(view) = view {
+                    let (icon, count) = look(view);
+                    let icon = match view.base() {
+                        View::Reminders => "task-box",
+                        View::Drafts => "file-text",
+                        View::Done => "archive",
+                        View::Important | View::Priority => "tag",
+                        _ => icon,
+                    };
+                    let detail = (view.base() == View::Reminders).then(|| t!("app-view-reminders"));
+                    let title = if view == View::ALL_INBOXES {
+                        t!("app-view-inbox")
+                    } else {
+                        self.title(view)
+                    };
+                    (
+                        icon,
+                        title,
+                        count,
+                        self.mailbox == view && !bar.subscriptions_open,
+                        detail,
+                    )
+                } else if let SidebarRow::Filter(filter) = key {
+                    (
+                        filter.icon(),
+                        filter.title(),
+                        None,
+                        bar.active_filter == Some(*filter) && !bar.subscriptions_open,
+                        Some(filter.detail()),
+                    )
+                } else {
+                    unreachable!("only a mailbox or a filter can be pinned")
+                };
+                let said = count_said(
+                    count.as_deref(),
+                    view.is_some_and(|v| v.base() != View::Drafts),
+                );
+                let target = key.clone();
+                let hover = t.hover;
+                let row = div()
+                    .id(("quick-folder", index))
+                    .debug_selector(move || format!("quick-folder-{name}"))
+                    .accessibility_id(format!("quick-folder-{name}"))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(dp(9.))
+                    .px(dp(9.))
+                    .h(dp(quick_height))
+                    .rounded(dp(NAV_RADIUS))
+                    .cursor_pointer()
+                    .text_size(dp(14.))
+                    .text_color(t.text)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(selected, |d| d.bg(t.selected))
+                    .when(!selected, |d| d.hover(move |s| s.bg(hover)))
+                    .child(icon(
+                        name,
+                        if quick_height < 35. { 18. } else { 21. },
+                        t.text,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(dp(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(title.clone()),
+                    )
+                    .children(count.map(|n| {
+                        div()
+                            .flex_none()
+                            .rounded(dp(4.))
+                            .px(dp(5.))
+                            .py(dp(1.))
+                            .text_size(dp(12.))
+                            .bg(crate::theme::c(
+                                if t.text.l > 0.5 { 0xffffff } else { 0 },
+                                0.16,
+                            ))
+                            .child(n)
+                    }))
+                    .map(|d| {
+                        let name = if view == Some(View::ALL_INBOXES) {
+                            t!("sidebar-all-inboxes")
+                        } else {
+                            title
+                        };
+                        tree_item(d, name, 1, selected, said)
+                    })
+                    .map(|d| self.keyed_row(d, &cursor, key))
+                    .when_some(detail, |d, hint| d.tooltip(tip(t.dark, hint, "")))
+                    .press(t)
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_to_row(target.clone(), cx)))
+                    .when_some(view, |d, view| {
+                        d.when(view != View::ALL_INBOXES, |d| {
+                            self.menu_row(d, view, &cursor, cx)
+                        })
+                        .can_drop(move |value, _, _| {
+                            value
+                                .downcast_ref::<DraggedThreads>()
+                                .is_some_and(|dragged| {
+                                    drag_threads::accepts(view, None, dragged.shared.as_deref())
+                                        && (!dragged.drafts || drag_threads::takes_drafts(view))
+                                })
+                        })
+                        .drag_over::<DraggedThreads>(move |style, _, _, _| style.bg(hover))
+                        .on_drop(cx.listener(
+                            move |this, dragged: &DraggedThreads, window, cx| {
+                                crate::glide::landed();
+                                this.drop_threads(dragged, view, None, window, cx);
+                            },
+                        ))
+                    });
+                self.cursor_on(row, t, &cursor, key.clone(), selected, NAV_RADIUS)
+                    .into_any_element()
+            })
+            .collect();
         let section_rows = |key: &'static str| -> Vec<AnyElement> {
             let mut rows = Vec::new();
             for row in bar.listed(key) {
@@ -2332,7 +2532,9 @@ impl Maille {
                     continue;
                 };
                 let (icon_name, count) = look(view);
-                rows.extend(mailbox(view, icon_name, count));
+                if !quick.contains(&SidebarRow::Mailbox(view)) {
+                    rows.extend(mailbox(view, icon_name, count));
+                }
                 // The labels inside the inbox, under it.
                 if view == View::Inbox && holds == Some(key) {
                     rows.extend(inbox_lines.iter().cloned().filter_map(|line| {
@@ -2423,7 +2625,8 @@ impl Maille {
             .flex()
             .flex_col()
             .flex_none()
-            .when(many, |d| {
+            .children(quick_elements)
+            .when(many && !(bar.quick && bar.every), |d| {
                 d.child(
                     nav(
                         t,
@@ -2472,9 +2675,8 @@ impl Maille {
                         )
                     }),
                 )
-                .children(accounts_toggle)
-                .children(account_rows)
             })
+            .when(many, |d| d.children(accounts_toggle).children(account_rows))
             .when(split_titled, |d| d.child(split_toggle))
             .children(split_rows)
             .when(demo, |d| {
@@ -2657,7 +2859,7 @@ impl Maille {
             .min_h(dp(0.))
             // With several accounts it can be taller than the window: it scrolls.
             .overflow_y_scroll()
-            .px(dp(SIDEBAR_INSET))
+            .px(dp(if many && bar.quick { 5. } else { SIDEBAR_INSET }))
             .pb(dp(SIDEBAR_END))
             .child(
                 div()
@@ -2665,7 +2867,9 @@ impl Maille {
                     .flex_none()
                     .on_mouse_down(MouseButton::Left, drag_or_zoom),
             )
-            .child(self.search_field(t, cursor.as_ref(), cx))
+            .when(!bar.quick || !self.list_open, |d| {
+                d.child(self.search_field(t, cursor.as_ref(), cx))
+            })
             .child(tree)
             .child(div().flex_1());
 
@@ -2702,6 +2906,108 @@ impl Maille {
             })
             .child(crate::scrollbars::bar(t, &self.sidebar_scroll))
             .into_any_element();
+        let page =
+            if many && bar.quick && !self.in_empty_space() {
+                // Independent vertical scrolling keeps the account switcher in reach
+                // even when the folder tree contains thousands of labels.
+                let rail =
+                    div()
+                        .id("quick-accounts")
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(dp(46.))
+                        .pb(dp(6.))
+                        .pt(dp(search_clear()))
+                        .gap(dp(6.))
+                        .items_center()
+                        .overflow_y_scroll()
+                        .border_r_1()
+                        .border_color(t.border)
+                        .child(
+                            div()
+                                .id("quick-all")
+                                .role(gpui::Role::Button)
+                                .debug_selector(|| "quick-all".into())
+                                .labelled_tip(t.dark, t!("sidebar-all-inboxes"), "")
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(dp(38.))
+                                .rounded(dp(10.))
+                                .cursor_pointer()
+                                .when(every_shown, |d| d.bg(t.selected))
+                                .press(t)
+                                .child(icon("inbox", 23., t.text))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.select_mailbox(View::ALL_INBOXES, cx)
+                                })),
+                        )
+                        .children(self.settings.space_accounts().enumerate().map(
+                            |(i, account)| {
+                                let id = account.id.clone();
+                                let shown = !every_shown && id == self.account_id;
+                                let n = row_unread(&id);
+                                let hover = t.hover;
+                                div()
+                                    .id(("quick-account", i))
+                                    .role(gpui::Role::Button)
+                                    .debug_selector(move || format!("quick-account-{i}"))
+                                    .labelled_tip(t.dark, account.email.clone(), "")
+                                    .relative()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(dp(38.))
+                                    .rounded(dp(10.))
+                                    .cursor_pointer()
+                                    .when(shown, |d| d.border_2().border_color(t.text))
+                                    .when(!shown, |d| d.hover(move |s| s.bg(hover)))
+                                    .press(t)
+                                    .child(super::menus::ringed_face(
+                                        &crate::data::account_initials(account),
+                                        &account.email,
+                                        self.photos.get(&id),
+                                        28.,
+                                        self.account_ring(&id),
+                                    ))
+                                    .when(n > 0, |d| {
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .top(dp(-2.))
+                                                .right(dp(-2.))
+                                                .bg(crate::theme::c(0x075fc8, 1.))
+                                                .text_color(crate::theme::c(0xffffff, 1.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_size(dp(10.))
+                                                .line_height(dp(14.))
+                                                .rounded(dp(8.))
+                                                .px(dp(4.))
+                                                .child(if n > 99 {
+                                                    "99+".to_string()
+                                                } else {
+                                                    n.to_string()
+                                                }),
+                                        )
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.show_account(id.clone(), cx)
+                                    }))
+                            },
+                        ));
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(dp(0.))
+                    .child(rail)
+                    .child(div().flex().flex_col().flex_1().min_w(dp(0.)).child(page))
+                    .into_any_element()
+            } else {
+                page
+            };
         (page, cursor)
     }
 
@@ -3061,8 +3367,23 @@ impl Maille {
             } else {
                 t.border
             })
-            .when(!floating, |d| d.bg(t.sidebar))
-            .children(glass)
+            .when(!floating || self.sidebar_prefs.forest_sidebar, |d| {
+                d.bg(t.sidebar)
+            })
+            .when(!self.sidebar_prefs.forest_sidebar, |d| d.children(glass))
+            .when(self.sidebar_prefs.forest_sidebar && !t.heightened, |d| {
+                d.relative().child(
+                    div().absolute().size_full().overflow_hidden().child(
+                        gpui::svg()
+                            .path("icons/pine-hills.svg")
+                            .absolute()
+                            .bottom(dp(0.))
+                            .w(dp(self.side_w()))
+                            .h(dp(self.side_w() * 2.))
+                            .text_color(crate::theme::c(0x000e13, 0.9)),
+                    ),
+                )
+            })
             // Its own text colour (custom colours can give the sidebar one).
             .text_color(t.text)
             // Space for the native traffic lights; dragging here moves the window.

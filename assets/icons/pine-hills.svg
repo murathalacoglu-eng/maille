@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 320 640" width="320" height="640" fill="#000">
+  <defs>
+    <path id="fir" d="M0 0 -4 15 -2 14 -9 27 -5 25 -14 41 -9 39 -19 57 -11 54 -22 72 -13 69 -26 89 -14 85 -28 105 -3 99 -3 120 3 120 3 99 28 105 14 85 26 89 13 69 22 72 11 54 19 57 9 39 14 41 5 25 9 27 2 14 4 15Z"/>
+    <g id="grove">
+      <use xlink:href="#fir" transform="translate(0 20) scale(.9 1.1)"/>
+      <use xlink:href="#fir" transform="translate(25 0) scale(.8 1.3)"/>
+      <use xlink:href="#fir" transform="translate(45 47) scale(.6 .9)"/>
+      <use xlink:href="#fir" transform="translate(66 31) scale(.9 1.1)"/>
+      <use xlink:href="#fir" transform="translate(90 63) scale(.7 .8)"/>
+    </g>
+  </defs>
+  <path opacity=".12" d="M0 40 52 90 72 83 157 140 191 128 254 143 320 90V640H0Z"/>
+  <path opacity=".15" d="M0 176 80 241 130 217 152 220 240 145 257 150 320 111V640H0Z"/>
+  <g opacity=".27">
+    <use xlink:href="#grove" transform="translate(0 165) scale(.72)"/>
+    <use xlink:href="#grove" transform="translate(64 195) scale(.73)"/>
+    <use xlink:href="#grove" transform="translate(125 232) scale(.7)"/>
+    <use xlink:href="#grove" transform="translate(240 215) scale(-.74 .8)"/>
+    <use xlink:href="#grove" transform="translate(320 169) scale(-.86 1)"/>
+    <path d="M0 250Q170 334 320 268V640H0Z"/>
+  </g>
+  <g opacity=".45">
+    <use xlink:href="#grove" transform="translate(-20 198) scale(1.25 1.8)"/>
+    <use xlink:href="#grove" transform="translate(87 280) scale(1.2)"/>
+    <use xlink:href="#grove" transform="translate(320 236) scale(-1.45 1.77)"/>
+    <path d="M0 365Q180 459 320 385V640H0Z"/>
+  </g>
+  <g opacity=".7">
+    <use xlink:href="#grove" transform="translate(326 254) scale(-2.15 2.9)"/>
+    <use xlink:href="#grove" transform="translate(-36 380) scale(2.15 1.9)"/>
+    <path d="M0 537Q153 595 320 486V640H0Z"/>
+  </g>
+  <use xlink:href="#fir" transform="translate(10 228) scale(3.8 4.5)"/>
+  <use xlink:href="#fir" transform="translate(74 399) scale(2.5 2.9)"/>
+  <use xlink:href="#fir" transform="translate(307 290) scale(3.5 4.2)"/>
+</svg>

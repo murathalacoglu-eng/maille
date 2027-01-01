@@ -1047,3 +1047,8 @@ settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
 settings-marking-labels = Classification labels
 settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
+
+settings-quick-folders = 빠른 폴더
+settings-quick-folders-detail = 자주 사용하는 폴더를 처음에 표시하고 검색창을 메일 목록 위에 표시합니다.
+settings-forest-sidebar = 숲 테마
+settings-forest-sidebar-detail = 사이드바에 짙은 녹색 배경과 밝은 아이콘을 사용합니다.

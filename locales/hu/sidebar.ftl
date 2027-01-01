@@ -89,3 +89,9 @@ sidebar-counting = Levelek számlálása
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = A levelek erre a számítógépre mentődnek, hogy szerver nélkül is megnyithatók és kereshetők legyenek
 sidebar-downloaded = Levelek letöltve
+
+sidebar-tasks = Teendők
+sidebar-reading = Olvasnivaló
+sidebar-reading-detail = Olvasatlan üzenetek
+sidebar-flagged-detail = Csillagozott olvasatlan üzenetek
+sidebar-bin = Kuka

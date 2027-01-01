@@ -101,3 +101,9 @@ sidebar-counting = Décompte du courrier
 sidebar-downloading-percent = { $percent } %
 sidebar-downloading-tip = Votre courrier est enregistré sur cet ordinateur pour s’ouvrir et se rechercher sans le serveur
 sidebar-downloaded = Courrier téléchargé
+
+sidebar-tasks = À faire
+sidebar-reading = À lire
+sidebar-reading-detail = Messages non lus
+sidebar-flagged-detail = Messages suivis non lus
+sidebar-bin = Corbeille

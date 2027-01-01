@@ -97,3 +97,9 @@ sidebar-counting = Contando correo
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = El correo se guarda en este equipo para abrirlo y buscar en él sin el servidor
 sidebar-downloaded = Correo descargado
+
+sidebar-tasks = Tareas
+sidebar-reading = Por leer
+sidebar-reading-detail = Mensajes sin leer
+sidebar-flagged-detail = Mensajes destacados sin leer
+sidebar-bin = Papelera

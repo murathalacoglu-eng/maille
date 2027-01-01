@@ -97,3 +97,9 @@ sidebar-counting = Räknar e-post
 sidebar-downloading-percent = { $percent } %
 sidebar-downloading-tip = E-posten sparas på den här datorn så att den kan öppnas och sökas i utan servern
 sidebar-downloaded = E-post hämtad
+
+sidebar-tasks = Uppgifter
+sidebar-reading = Att läsa
+sidebar-reading-detail = Olästa meddelanden
+sidebar-flagged-detail = Stjärnmärkta olästa meddelanden
+sidebar-bin = Papperskorg

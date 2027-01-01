@@ -70,9 +70,10 @@ fn docks(tops: &[f32], scroll: f32, view: f32) -> Docks {
 }
 
 /// How far down the sidebar is scrolled with title `i`, at `top`, right where it docks: its
-/// section starts there. The first one's is the very top, with what is over it.
-fn scroll_to(i: usize, top: f32) -> f32 {
-    if i == 0 {
+/// section starts there. In the classic layout the first one includes search.
+/// With quick folders that title can itself be below the viewport.
+fn scroll_to(i: usize, top: f32, quick: bool) -> f32 {
+    if i == 0 && !quick {
         0.
     } else {
         (top - i as f32 * DOCK_H - DOCK_PAD).max(0.)
@@ -370,7 +371,8 @@ impl Maille {
             return;
         };
         let max = self.sidebar_scroll.max_offset().y.max(px(0.));
-        let to = (-to_screen(scroll_to(i, tops[i]))).clamp(-max, px(0.));
+        let to = (-to_screen(scroll_to(i, tops[i], self.sidebar_prefs.quick_folders)))
+            .clamp(-max, px(0.));
         let gone = if crate::system::reduces_motion() {
             1.
         } else {
@@ -424,12 +426,13 @@ mod tests {
     #[test]
     fn a_title_docks_right_where_it_is() {
         // Folders gets to the third place at the top, its title in the middle of it.
-        let there = scroll_to(2, TOPS[2]);
+        let there = scroll_to(2, TOPS[2], false);
         assert_eq!(TOPS[2] - there, 2. * DOCK_H + DOCK_PAD);
         assert_eq!(at(there), (2, 1));
         assert_eq!(at(there + 1.), (3, 1));
         // The first one's section is the very top.
-        assert_eq!(scroll_to(0, TOPS[0]), 0.);
+        assert_eq!(scroll_to(0, TOPS[0], false), 0.);
+        assert_eq!(scroll_to(0, 540., true), 540. - DOCK_PAD);
     }
 
     #[test]
@@ -441,7 +444,7 @@ mod tests {
 
     #[test]
     fn the_fade_ends_before_a_title_about_to_dock() {
-        let scroll = scroll_to(2, TOPS[2]) - 10.;
+        let scroll = scroll_to(2, TOPS[2], false) - 10.;
         let docks = docks(&TOPS, scroll, VIEW);
         let (top, _) = fades(&TOPS, docks, scroll, VIEW);
         assert_eq!(top, 10. + DOCK_PAD);

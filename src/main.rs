@@ -192,6 +192,8 @@ static ICONS: &[(&str, &[u8])] = icons![
     "user",
     "rocket",
     "book-open",
+    "task-box",
+    "pine-hills",
     "check",
     "inbox",
     "wifi-off",

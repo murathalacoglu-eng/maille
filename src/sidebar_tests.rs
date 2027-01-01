@@ -170,6 +170,12 @@ fn a_wheel_brings_labels_into_view_ready_to_open() {
     let scroll = maille.read_with(cx, |maille, _| maille.sidebar_scroll.clone());
     let view = scroll.bounds();
     assert_eq!(row_of(cx, View::Label(40)), None, "out of view, not made");
+    // The short window may initially fit only the quick folders. The docked
+    // heading must take the user to the labels before paging through them.
+    if docked(cx, "labels").is_some() {
+        go_to(&maille, cx, "labels");
+        assert!(!made(cx, N).is_empty());
+    }
     for _ in 0..12 {
         cx.simulate_event(ScrollEvent {
             position: view.center(),
@@ -498,6 +504,11 @@ fn a_docked_title_scrolls_to_its_section_and_back(app: &mut gpui::TestAppContext
     // The tags are far below: their title is at the bottom, and no label shows under it.
     let title = docked(cx, "tags").expect("the tags' title is docked");
     assert!((title.bottom() - view.bottom()).abs() < px(1.));
+    // When the quick folders push even the first section below the fold,
+    // clicking the title must reveal it instead of jumping back to the top.
+    if docked(cx, "mailbox").is_some() {
+        go_to(&maille, cx, "mailbox");
+    }
     assert_eq!(docked(cx, "mailbox"), None);
 
     go_to(&maille, cx, "tags");
@@ -729,4 +740,127 @@ fn the_keys_keep_their_row_clear_of_the_docked_titles(app: &mut gpui::TestAppCon
             }
         }
     }
+}
+
+#[test]
+fn quick_folders_follow_the_current_account_and_leave_no_recent_search() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, ids, maille, cx) = launched_with(
+        &mut app,
+        &[
+            server_with("example@work.example", "w1"),
+            server_with("example@home.example", "h1"),
+        ],
+    );
+    cx.simulate_resize(gpui::size(px(1366.), px(768.)));
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.quick_folders = true;
+        m.sidebar_prefs.forest_sidebar = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let go = |cx: &mut VisualTestContext, row| {
+        maille.update(cx, |m, cx| m.go_to_row(row, cx));
+        cx.run_until_parked();
+    };
+    let read = SidebarRow::Filter(keyboard::QuickFilter::Reading);
+    let before = maille.read_with(cx, |m, _| m.settings.recent_searches.clone());
+    go(cx, SidebarRow::Account(ids[1].clone()));
+    go(cx, read.clone());
+    maille.read_with(cx, |m, _| {
+        assert_eq!(m.account_id, ids[1]);
+        assert_eq!(m.mailbox, View::Search);
+        assert_eq!(m.typed_query(), "is:unread");
+        assert_eq!(m.sidebar_now().here(), read);
+        assert_eq!(m.settings.recent_searches, before);
+    });
+    go(cx, SidebarRow::AllInboxes);
+    go(cx, read);
+    maille.read_with(cx, |m, _| {
+        assert_eq!(m.mailbox, View::every(View::Search));
+        assert_eq!(m.settings.recent_searches, before);
+        assert!(
+            m.sidebar_now()
+                .quick_rows()
+                .contains(&SidebarRow::AllInboxes)
+        );
+    });
+}
+
+#[test]
+fn quick_folders_place_search_above_mail_and_switch_accounts_by_click() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, ids, maille, cx) = launched_with(
+        &mut app,
+        &[
+            server_with("example@work.example", "w1"),
+            server_with("example@home.example", "h1"),
+        ],
+    );
+    cx.simulate_resize(gpui::size(px(1366.), px(768.)));
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.quick_folders = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let inbox = cx.debug_bounds("quick-folder-inbox").expect("inbox");
+    let search = cx
+        .debug_bounds("sidebar-search")
+        .expect("search above list");
+    assert!(search.left() > inbox.right());
+    let mut previous = inbox;
+    for icon in [
+        "star",
+        "task-box",
+        "book-open",
+        "file-text",
+        "send",
+        "archive",
+        "clock",
+        "tag",
+        "ban",
+        "trash",
+    ] {
+        let bounds = cx
+            .debug_bounds(format!("quick-folder-{icon}").leak())
+            .expect(icon);
+        assert!(bounds.top() >= previous.bottom());
+        previous = bounds;
+    }
+    let account = cx.debug_bounds("quick-account-1").expect("second account");
+    cx.simulate_click(account.center(), Modifiers::none());
+    cx.run_until_parked();
+    maille.read_with(cx, |m, _| assert_eq!(m.account_id, ids[1]));
+    let archive = cx.debug_bounds("quick-folder-archive").expect("archive");
+    cx.simulate_click(archive.center(), Modifiers::none());
+    cx.run_until_parked();
+    maille.read_with(cx, |m, _| assert_eq!(m.mailbox, View::Done));
+}
+
+#[test]
+fn quick_folders_fit_short_windows_and_classic_layout_restores_search() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, maille, cx) = with_labels(&mut app, a_tree_of(90));
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.quick_folders = true;
+        cx.notify();
+    });
+    frames(cx, 3);
+    let trash = cx
+        .debug_bounds("quick-folder-trash")
+        .expect("last shortcut");
+    let view = maille.read_with(cx, |m, _| m.undocked_view());
+    assert!(
+        trash.bottom() <= view.bottom(),
+        "last shortcut {trash:?} in {view:?}"
+    );
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.quick_folders = false;
+        m.sidebar_prefs.forest_sidebar = false;
+        cx.notify();
+    });
+    frames(cx, 3);
+    assert!(cx.debug_bounds("quick-folder-trash").is_none());
+    let search = cx.debug_bounds("sidebar-search").expect("classic search");
+    assert!(search.right() <= view.right());
 }

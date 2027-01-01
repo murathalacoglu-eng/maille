@@ -97,3 +97,9 @@ sidebar-counting = Teller e-post
 sidebar-downloading-percent = { $percent } %
 sidebar-downloading-tip = E-posten lagres på denne datamaskinen, så den kan åpnes og søkes i uten serveren
 sidebar-downloaded = E-post lastet ned
+
+sidebar-tasks = Oppgaver
+sidebar-reading = Til lesing
+sidebar-reading-detail = Uleste meldinger
+sidebar-flagged-detail = Uleste meldinger med stjerne
+sidebar-bin = Papirkurv

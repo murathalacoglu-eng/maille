@@ -91,3 +91,9 @@ sidebar-counting = Liczenie poczty
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = Poczta jest zapisywana na tym komputerze, aby można ją było otwierać i przeszukiwać bez serwera
 sidebar-downloaded = Poczta pobrana
+
+sidebar-tasks = Zadania
+sidebar-reading = Do przeczytania
+sidebar-reading-detail = Nieprzeczytane wiadomości
+sidebar-flagged-detail = Nieprzeczytane wiadomości z gwiazdką
+sidebar-bin = Kosz

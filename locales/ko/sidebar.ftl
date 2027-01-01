@@ -88,3 +88,9 @@ sidebar-counting = 메일 세는 중
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = 서버 없이도 열고 검색할 수 있도록 메일을 이 컴퓨터에 저장하는 중
 sidebar-downloaded = 메일 다운로드 완료
+
+sidebar-tasks = 할 일
+sidebar-reading = 읽을 메일
+sidebar-reading-detail = 읽지 않은 메일
+sidebar-flagged-detail = 별표 표시된 읽지 않은 메일
+sidebar-bin = 휴지통

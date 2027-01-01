@@ -3481,6 +3481,11 @@ fn a_row_held_at_the_sidebars_edge_scrolls_it() {
     use gpui::{Modifiers, MouseButton, point, px};
     let mut app = gpui::TestAppContext::single();
     let (_one, maille, cx) = open(&mut app);
+    // The fixed quick shortcuts do not reorder. Exercise the draggable classic tree.
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.quick_folders = false;
+        cx.notify();
+    });
     // Too short for its rows: the sidebar scrolls.
     cx.simulate_resize(gpui::size(px(1200.), px(420.)));
     cx.run_until_parked();
@@ -4581,7 +4586,12 @@ fn trashing_a_conversation_whose_draft_was_deleted_before_and_undoing_it_leaves_
 fn a_sidebar_drag_that_ends_unheard_lets_its_rows_back_into_their_places() {
     use gpui::{Modifiers, MouseButton, point};
     let mut app = gpui::TestAppContext::single();
-    let (_one, _maille, cx) = open(&mut app);
+    let (_one, maille, cx) = open(&mut app);
+    // The fixed quick shortcuts do not reorder. Exercise the draggable classic tree.
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.quick_folders = false;
+        cx.notify();
+    });
     cx.run_until_parked();
     // A row of the sidebar picked up and dragged down past others, so they slide.
     let none = Modifiers::none();

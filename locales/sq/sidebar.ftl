@@ -97,3 +97,9 @@ sidebar-counting = Po numërohet posta
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = Posta po ruhet në këtë kompjuter, që të hapet dhe të kërkohet pa serverin
 sidebar-downloaded = Posta u shkarkua
+
+sidebar-tasks = Detyra
+sidebar-reading = Për lexim
+sidebar-reading-detail = Mesazhe të palexuara
+sidebar-flagged-detail = Mesazhe të palexuara me yll
+sidebar-bin = Koshi

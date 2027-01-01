@@ -89,3 +89,9 @@ sidebar-counting = Lasketaan postia
 sidebar-downloading-percent = { $percent } %
 sidebar-downloading-tip = Posti tallennetaan tälle tietokoneelle, jotta sen voi avata ja siitä voi hakea ilman palvelinta
 sidebar-downloaded = Posti ladattu
+
+sidebar-tasks = Tehtävät
+sidebar-reading = Luettavat
+sidebar-reading-detail = Lukemattomat viestit
+sidebar-flagged-detail = Tähdellä merkityt lukemattomat viestit
+sidebar-bin = Roskakori

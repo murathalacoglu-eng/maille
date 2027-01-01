@@ -1094,3 +1094,8 @@ settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
 settings-marking-labels = Classification labels
 settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
+
+settings-quick-folders = Γρήγορη πρόσβαση
+settings-quick-folders-detail = Οι συχνοί φάκελοι εμφανίζονται πρώτοι και η αναζήτηση πάνω από τη λίστα μηνυμάτων.
+settings-forest-sidebar = Θέμα δάσους
+settings-forest-sidebar-detail = Σκούρο πράσινο φόντο και ανοιχτόχρωμα εικονίδια στην πλαϊνή στήλη.

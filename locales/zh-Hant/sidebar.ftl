@@ -88,3 +88,9 @@ sidebar-counting = 正在計算郵件
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = 正在將郵件儲存到這部電腦，不需伺服器也能開啟和搜尋
 sidebar-downloaded = 郵件已下載
+
+sidebar-tasks = 待辦
+sidebar-reading = 待讀
+sidebar-reading-detail = 未讀郵件
+sidebar-flagged-detail = 已加星號的未讀郵件
+sidebar-bin = 垃圾桶

@@ -16,6 +16,7 @@ pub enum Pane {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Row {
     Search,
+    Filter(QuickFilter),
     AllInboxes,
     /// An account's own row (several accounts), by its id.
     Account(String),
@@ -30,6 +31,22 @@ pub enum Row {
     /// A section's title ("accounts", "split", "mailbox", "smart", "labels", "tags", "shared"):
     /// Return folds its rows away, or back.
     Section(&'static str),
+}
+
+/// Saved neither as server folders nor as searches in the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum QuickFilter {
+    Reading,
+    FlaggedUnread,
+}
+
+impl QuickFilter {
+    pub fn query(self) -> &'static str {
+        match self {
+            Self::Reading => "is:unread",
+            Self::FlaggedUnread => "is:starred is:unread",
+        }
+    }
 }
 
 /// What a section lists, in the order dragged (`Sidebar::listed`): its mailboxes or labels,
@@ -72,6 +89,8 @@ impl Listed {
 
 /// What the sidebar draws, as `Maille::sidebar` draws it.
 pub struct Sidebar<'a> {
+    pub quick: bool,
+    pub active_filter: Option<QuickFilter>,
     /// The accounts' ids, in the sidebar's order.
     pub accounts: Vec<String>,
     /// The account shown.
@@ -908,7 +927,7 @@ impl Sidebar<'_> {
     /// inbox is All inboxes), or with the inbox hidden. They head the labels then, under
     /// a row of their own for the inbox that folds them.
     pub fn inbox_holds(&self) -> Option<&'static str> {
-        if self.every || !self.inbox_has_labels() {
+        if self.quick || self.every || !self.inbox_has_labels() {
             return None;
         }
         ["split", "mailbox"]
@@ -962,6 +981,45 @@ impl Sidebar<'_> {
             .filter(|row| row.hidden_by.is_empty())
             .map(|row| row.label)
             .collect()
+    }
+
+    /// The renderer and keyboard share one ordering, including the combined inbox.
+    /// Preserve the user's hidden mailboxes. Revealing those still works in their sections.
+    pub fn quick_rows(&self) -> Vec<Row> {
+        if !self.quick {
+            return Vec::new();
+        }
+        let mailbox = |view| Row::Mailbox(if self.every { View::every(view) } else { view });
+        let important = if self.folders && self.split.contains(&View::Priority) && !self.every {
+            mailbox(View::Priority)
+        } else if self.folders {
+            Row::Filter(QuickFilter::FlaggedUnread)
+        } else {
+            mailbox(View::Important)
+        };
+        [
+            if self.every {
+                Row::AllInboxes
+            } else {
+                mailbox(View::Inbox)
+            },
+            mailbox(View::Starred),
+            mailbox(View::Reminders),
+            Row::Filter(QuickFilter::Reading),
+            mailbox(View::Drafts),
+            mailbox(View::Sent),
+            mailbox(View::Done),
+            mailbox(View::Snoozed),
+            important,
+            mailbox(View::Spam),
+            mailbox(View::Trash),
+        ]
+        .into_iter()
+        .filter(|row| match row {
+            Row::Mailbox(view) => !self.is_hidden(*view) || *view == self.mailbox,
+            _ => true,
+        })
+        .collect()
     }
 
     /// Top to bottom. A folded section still has the open mailbox, as on screen; the demo's
@@ -1050,6 +1108,11 @@ impl Sidebar<'_> {
             rows.push(Row::Spaces);
         }
         rows.push(Row::Settings);
+        if self.quick {
+            let quick = self.quick_rows();
+            rows.retain(|row| !quick.contains(row));
+            rows.splice(1..1, quick);
+        }
         rows
     }
 
@@ -1077,7 +1140,7 @@ impl Sidebar<'_> {
             _ if self.subscriptions_open => Row::Subscriptions,
             view if view.base() == View::Search => match &self.smart_open {
                 Some(id) => Row::Smart(id.clone()),
-                None => Row::Search,
+                None => self.active_filter.map_or(Row::Search, Row::Filter),
             },
             View::ALL_INBOXES if !self.several() => Row::Mailbox(View::Inbox),
             View::ALL_INBOXES => Row::AllInboxes,
@@ -1343,6 +1406,8 @@ mod tests {
 
     fn sidebar<'a>(accounts: &[String], collapsed: &'a [String], mailbox: View) -> Sidebar<'a> {
         Sidebar {
+            quick: false,
+            active_filter: None,
             accounts: accounts.to_vec(),
             shown: "",
             mailbox,
@@ -1372,6 +1437,70 @@ mod tests {
             smart: Vec::new(),
             smart_open: None,
         }
+    }
+
+    #[test]
+    fn quick_folders_keep_order_scope_and_unique_keyboard_stops() {
+        use Row::{Filter, Mailbox};
+        use View::*;
+        let accounts = ids(3);
+        let folded = ["mailbox".into(), "split".into()];
+        for every in [false, true] {
+            let scope = |v| Mailbox(if every { View::every(v) } else { v });
+            let bar = Sidebar {
+                quick: true,
+                ..sidebar(
+                    &accounts,
+                    &folded,
+                    if every { View::ALL_INBOXES } else { Inbox },
+                )
+            };
+            let rows = bar.rows();
+            let expected = [
+                if every { Row::AllInboxes } else { scope(Inbox) },
+                scope(Starred),
+                scope(Reminders),
+                Filter(QuickFilter::Reading),
+                scope(Drafts),
+                scope(Sent),
+                scope(Done),
+                scope(Snoozed),
+                scope(Important),
+                scope(Spam),
+                scope(Trash),
+            ];
+            assert_eq!(rows[1..12], expected);
+            for key in expected {
+                assert_eq!(rows.iter().filter(|r| **r == key).count(), 1);
+            }
+            assert!(rows.contains(&scope(Label(0))));
+            assert_eq!(bar.here(), rows[1]);
+        }
+    }
+
+    #[test]
+    fn quick_folders_honor_hidden_rows_and_imap_priority() {
+        let hidden = ["starred".into()];
+        let mut bar = Sidebar {
+            quick: true,
+            folders: true,
+            split: vec![],
+            hidden: &hidden,
+            ..sidebar(&ids(1), &[], View::Inbox)
+        };
+        let rows = bar.rows();
+        assert!(!rows.contains(&Row::Mailbox(View::Starred)));
+        assert!(rows.contains(&Row::Filter(QuickFilter::FlaggedUnread)));
+        assert!(!rows.contains(&Row::Mailbox(View::Important)));
+        bar.split = vec![View::Inbox, View::Priority, View::Other];
+        assert!(bar.quick_rows().contains(&Row::Mailbox(View::Priority)));
+        assert!(
+            !bar.rows()
+                .contains(&Row::Filter(QuickFilter::FlaggedUnread))
+        );
+        bar.quick = false;
+        assert!(bar.quick_rows().is_empty());
+        assert!(!bar.rows().iter().any(|r| matches!(r, Row::Filter(_))));
     }
 
     #[test]

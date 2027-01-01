@@ -97,3 +97,9 @@ sidebar-counting = Καταμέτρηση αλληλογραφίας
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = Η αλληλογραφία σας αποθηκεύεται σε αυτόν τον υπολογιστή, ώστε να ανοίγει και να αναζητείται χωρίς τον διακομιστή
 sidebar-downloaded = Η αλληλογραφία λήφθηκε
+
+sidebar-tasks = Εργασίες
+sidebar-reading = Για ανάγνωση
+sidebar-reading-detail = Μη αναγνωσμένα μηνύματα
+sidebar-flagged-detail = Μη αναγνωσμένα μηνύματα με αστέρι
+sidebar-bin = Κάδος

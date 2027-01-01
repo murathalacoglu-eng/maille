@@ -101,3 +101,9 @@ sidebar-counting = Counting mail
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = Saving your mail on this computer so it opens and searches without the server
 sidebar-downloaded = Mail downloaded
+
+sidebar-tasks = To do
+sidebar-reading = To read
+sidebar-reading-detail = Unread messages
+sidebar-flagged-detail = Starred and unread messages
+sidebar-bin = Trash

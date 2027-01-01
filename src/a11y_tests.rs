@@ -353,10 +353,22 @@ impl A11yNode {
     }
 }
 
+fn with_home_switcher(
+    app: &mut gpui::TestAppContext,
+) -> (OneApp, Entity<Maille>, &mut gpui::VisualTestContext) {
+    let (one, maille, cx) = launched_accessible(app);
+    maille.update(cx, |m, cx| {
+        m.sidebar_prefs.show_space_switcher = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (one, maille, cx)
+}
+
 #[test]
 fn the_tree_shows_the_spaces_switcher_to_a_screen_reader() {
     let mut app = gpui::TestAppContext::single();
-    let (_one, _maille, cx) = launched_accessible(&mut app);
+    let (_one, _maille, cx) = with_home_switcher(&mut app);
     let tree = A11yTree::of(cx);
     assert_eq!(tree.root().role(), "Window");
     let home = tree.expect("Tab", &t!("spaces-home-a11y"));
@@ -369,7 +381,7 @@ fn the_tree_shows_the_spaces_switcher_to_a_screen_reader() {
 #[test]
 fn the_main_window_s_panes_are_landmarks() {
     let mut app = gpui::TestAppContext::single();
-    let (_one, _maille, cx) = launched_accessible(&mut app);
+    let (_one, _maille, cx) = with_home_switcher(&mut app);
     let tree = A11yTree::of(cx);
     eprintln!("{}", tree.dump());
     let sidebar = tree.expect("Navigation", &t!("settings-sidebar"));
@@ -389,7 +401,7 @@ fn the_main_window_s_panes_are_landmarks() {
 #[test]
 fn a_pane_drawn_alone_keeps_the_others_in_the_tree() {
     let mut app = gpui::TestAppContext::single();
-    let (_one, maille, cx) = launched_accessible(&mut app);
+    let (_one, maille, cx) = with_home_switcher(&mut app);
     maille.update(cx, |maille, cx| maille.notify_reader(cx));
     cx.run_until_parked();
     let tree = A11yTree::of(cx);

@@ -112,6 +112,7 @@ fn words_find_what_the_sidebar_folds_away_or_hides() {
     let mut app = gpui::TestAppContext::single();
     let (_one, _, maille, cx) = launched_with(&mut app, &[server()]);
     maille.update(cx, |maille, _| {
+        maille.sidebar_prefs.quick_folders = false;
         maille.settings.collapsed = vec!["mailbox".into()];
         maille.settings.sidebar_hidden = vec!["trash".into()];
     });
@@ -120,6 +121,13 @@ fn words_find_what_the_sidebar_folds_away_or_hides() {
     assert!(!listed.contains(&View::Sent), "{listed:?}");
     assert!(!listed.contains(&View::Trash), "{listed:?}");
     assert!(mailboxes_found(&maille, cx, "sent").contains(&View::Sent));
+    assert!(mailboxes_found(&maille, cx, "trash").contains(&View::Trash));
+    // A pinned mailbox stays visible above its folded section. A hidden one
+    // still needs a typed search.
+    maille.update(cx, |m, _| m.sidebar_prefs.quick_folders = true);
+    let quick = mailboxes_found(&maille, cx, "");
+    assert!(quick.contains(&View::Sent));
+    assert!(!quick.contains(&View::Trash));
     assert!(mailboxes_found(&maille, cx, "trash").contains(&View::Trash));
     palette(&maille, cx, "sent");
     cx.simulate_keystrokes("enter");

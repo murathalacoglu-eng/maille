@@ -2403,6 +2403,17 @@ impl Maille {
             // While mail is checked, a thin line glides along the top of the list, on the
             // header's line (`LoadingLine`).
             .child(self.checking_line.view(t, "checking-mail"))
+            .when(self.sidebar_prefs.quick_folders, |d| {
+                let cursor = (self.pane == Pane::Sidebar && self.sidebar_cursor == 0)
+                    .then_some(SidebarRow::Search);
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(dp(12.))
+                        .py(dp(6.))
+                        .child(self.search_field(t, cursor.as_ref(), cx)),
+                )
+            })
             .children(self.search_heading(t, cx))
             .children(self.manage_subscriptions(t, cx))
             .children(self.group_heading(t, shown.len(), cx))

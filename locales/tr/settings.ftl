@@ -1066,3 +1066,8 @@ settings-classification-placeholder = İsteğe bağlı
 settings-classification-inherit = Yanıtlarda ve iletmede mevcut etiketi kullan
 settings-marking-labels = Derece açıklamaları
 settings-marking-help = İletinin başında görünecek metinler. Bir alanı boş bırakırsanız özgün açıklama kullanılır. En fazla 120 karakter.
+
+settings-quick-folders = Hızlı klasörler
+settings-quick-folders-detail = Sık kullanılan klasörleri en üstte, arama kutusunu ileti listesinin üzerinde göster.
+settings-forest-sidebar = Orman görünümü
+settings-forest-sidebar-detail = Sol panelde koyu yeşil arka plan ve açık renkli simgeler kullan.

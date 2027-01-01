@@ -97,3 +97,9 @@ sidebar-counting = E-mail tellen
 sidebar-downloading-percent = { $percent }%
 sidebar-downloading-tip = E-mail wordt op deze computer bewaard, zodat hij zonder server opent en doorzoekbaar is
 sidebar-downloaded = E-mail gedownload
+
+sidebar-tasks = Taken
+sidebar-reading = Te lezen
+sidebar-reading-detail = Ongelezen berichten
+sidebar-flagged-detail = Ongelezen berichten met ster
+sidebar-bin = Prullenbak

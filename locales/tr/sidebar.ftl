@@ -89,3 +89,9 @@ sidebar-counting = Posta sayılıyor
 sidebar-downloading-percent = %{ $percent }
 sidebar-downloading-tip = Postanız, sunucu olmadan açılıp aranabilmesi için bu bilgisayara kaydediliyor
 sidebar-downloaded = Posta indirildi
+
+sidebar-tasks = Yapılacaklar
+sidebar-reading = Okunacaklar
+sidebar-reading-detail = Okunmamış iletiler
+sidebar-flagged-detail = Yıldızlı ve okunmamış iletiler
+sidebar-bin = Çöp
