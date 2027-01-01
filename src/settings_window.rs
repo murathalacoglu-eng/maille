@@ -8732,6 +8732,40 @@ impl SettingsWindow {
             let id = Some(account.to_string());
             self.keep_mail_row(t, "keep-mail-account", id, keep, "", kept, cx)
         };
+        let enabled = self.owner.read(cx).settings.eml_accounts.contains(account);
+        let archive_account = account.to_string();
+        let original_row = self.setting_row(
+            t,
+            setting!(
+                Accounts,
+                "account-eml",
+                "settings-account-eml",
+                "settings-account-eml-detail",
+                keywords = ["eml", "offline", "archive"],
+                target_id = edit_account_target,
+                available = has_account
+            ),
+            |id| {
+                switch(t, id, enabled)
+                    .stop(self.stops.get(id, cx).tab_stop(true).round(10.5), t)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.owner.update(cx, |n, cx| {
+                            let on = if n.settings.eml_accounts.remove(&archive_account) {
+                                false
+                            } else {
+                                n.settings.eml_accounts.insert(archive_account.clone());
+                                true
+                            };
+                            if let Some(db) = n.db_of(&archive_account) {
+                                db.enable_originals(on);
+                            }
+                            n.save_settings(cx);
+                            n.refill(std::slice::from_ref(&archive_account), cx);
+                            cx.notify();
+                        });
+                    }))
+            },
+        );
         let mine = usage.of(account).copied().unwrap_or_default();
         let size = crate::storage::size(mine.bytes);
         let detail = match mine.kept {
@@ -8853,7 +8887,7 @@ impl SettingsWindow {
                 )
                 .label(),
             ),
-            vec![keep_row, used_row, clear_row],
+            vec![keep_row, original_row, used_row, clear_row],
         ))
     }
 

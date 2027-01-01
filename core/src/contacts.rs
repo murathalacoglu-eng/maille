@@ -83,6 +83,8 @@ impl Default for Book {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Known {
     name: String,
+    #[serde(skip)]
+    folded: std::sync::OnceLock<(String, String)>,
     /// When the user wrote to them (milliseconds since the epoch), newest first.
     #[serde(default)]
     sent: Vec<i64>,
@@ -130,6 +132,7 @@ impl Known {
             && (self.name.is_empty() || (!hearsay && newest.is_none_or(|n| at >= n)))
         {
             self.name = name.to_string();
+            self.folded.take();
             changed = true;
         }
         changed
@@ -150,6 +153,7 @@ impl Known {
         }
         if self.name.is_empty() {
             self.name = other.name.clone();
+            self.folded.take();
         }
     }
 }
@@ -450,8 +454,10 @@ pub fn matches(person: &Person, token: &str) -> bool {
     if token.is_empty() {
         return false;
     }
-    let address = fold(&person.address);
-    let name = fold(&person.name);
+    matches_folded(&fold(&person.address), &fold(&person.name), token)
+}
+
+fn matches_folded(address: &str, name: &str, token: &str) -> bool {
     address.starts_with(token)
         || name.starts_with(token)
         || name.split_whitespace().any(|w| w.starts_with(token))
@@ -468,6 +474,7 @@ pub fn now_ms() -> i64 {
 
 #[derive(Default)]
 struct State {
+    db: std::sync::Weak<crate::mailstore::MailStore>,
     book: Book,
     /// Where the book is kept, once what it kept has been read into `book`.
     store: Option<Arc<Store>>,
@@ -714,31 +721,43 @@ impl Contacts {
         let token = &fold(token);
         let now = now_ms();
         let state = self.state.lock().unwrap();
-        let mut found: Vec<(Person, f64)> = state
+        if token.is_empty() {
+            return Vec::new();
+        }
+        let mut found: Vec<_> = state
             .book
             .people
             .iter()
-            .map(|(address, known)| {
-                let person = Person {
-                    name: known.name.clone(),
-                    address: address.clone(),
-                };
-                (person, known)
-            })
-            .filter(|(person, known)| {
-                matches(person, token) && (!known.sent.is_empty() || !automated(&person.address))
-            })
-            .map(|(person, known)| {
-                let score = known.score(now);
-                (person, score)
+            .filter_map(|(address, known)| {
+                let (mail, name) = known
+                    .folded
+                    .get_or_init(|| (fold(address), fold(&known.name)));
+                (matches_folded(mail, name, token)
+                    && (!known.sent.is_empty() || !automated(address)))
+                .then(|| (address, &known.name, known.score(now)))
             })
             .collect();
-        found.sort_by(|a, b| {
-            b.1.total_cmp(&a.1)
-                .then_with(|| a.0.address.cmp(&b.0.address))
-        });
-        found.truncate(SHOWN * 4);
+        let order = |a: &(&String, &String, f64), b: &(&String, &String, f64)| {
+            b.2.total_cmp(&a.2).then_with(|| a.0.cmp(b.0))
+        };
+        let limit = SHOWN * 4;
+        if found.len() > limit {
+            found.select_nth_unstable_by(limit, order);
+            found.truncate(limit);
+        }
+        found.sort_unstable_by(order);
         found
+            .into_iter()
+            .map(|(address, name, score)| {
+                (
+                    Person {
+                        address: address.clone(),
+                        name: name.clone(),
+                    },
+                    score,
+                )
+            })
+            .collect()
     }
 
     /// The name the person at `address` goes by, as learnt from the account's mail: `None`
@@ -836,7 +855,7 @@ fn thread_mets(messages: &[Message]) -> Vec<Met> {
         .map(|m| Met {
             from: m.from.clone(),
             to: m.to.clone(),
-            cc: m.cc.clone(),
+            cc: m.cc.iter().chain(&m.bcc).cloned().collect(),
             timestamp_ms: m.timestamp_ms,
             sent: m.own_copy,
         })
@@ -960,6 +979,7 @@ impl<P: Provider> Provider for Learning<P> {
         self.inner.choose_category(address, category);
     }
     fn keep_listed_in(&self, db: &Arc<crate::mailstore::MailStore>) {
+        self.contacts.state.lock().unwrap().db = Arc::downgrade(db);
         self.inner.keep_listed_in(db);
     }
     fn history(&self, start: &str) -> Result<Changes> {
@@ -1082,6 +1102,12 @@ impl<P: Provider> Provider for Learning<P> {
         self.inner.downloaded()
     }
     fn download(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
+        if attachment_id == mail::ORIGINAL {
+            let db = self.contacts.state.lock().unwrap().db.upgrade();
+            if let Some(bytes) = db.and_then(|db| db.original(message_id)) {
+                return Ok(bytes);
+            }
+        }
         self.inner.download(message_id, attachment_id)
     }
     fn import_message(
@@ -1548,6 +1574,25 @@ mod tests {
 
     fn contacts_of(client: &Client) -> &Contacts {
         client.contacts().unwrap()
+    }
+
+    #[test]
+    fn copied_recipients_and_changed_names_survive_the_suggestion_cache() {
+        let contacts = Contacts::new("me@example.com");
+        let fake = crate::testing::Fake::new("me@example.com");
+        fake.add(crate::testing::Fake::thread("t", &["SENT"], now_ms()));
+        let mut mail = fake.thread("t").unwrap();
+        let m = &mut mail[0];
+        m.own_copy = true;
+        m.cc = vec![person("Ayşe", "ayse@example.org")];
+        m.bcc = vec![person("Bora", "bora@example.org")];
+        contacts.learn(&thread_mets(&mail));
+        assert!(!contacts.suggest("ayse").is_empty());
+        assert_eq!(contacts.suggest("bora")[0].0.address, "bora@example.org");
+        mail[0].bcc[0].name = "Deniz".into();
+        mail[0].timestamp_ms += 1;
+        contacts.learn(&thread_mets(&mail));
+        assert_eq!(contacts.suggest("deniz")[0].0.address, "bora@example.org");
     }
 
     #[test]

@@ -416,6 +416,21 @@ impl Store {
         }
     }
 
+    /// An immutable mail body in the account's existing record format.
+    pub(crate) fn mail_bucket(&self, bucket: &str, create: bool) -> Result<Store> {
+        anyhow::ensure!(
+            bucket.len() == 2 && bucket.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid mail bucket"
+        );
+        let mut part = self.reader();
+        part.dir = self.dir.join("mail").join("parts").join(bucket);
+        if create {
+            std::fs::create_dir_all(&part.dir)?;
+            restrict(&part.dir, 0o700);
+        }
+        Ok(part)
+    }
+
     /// A store inside this one, for a shared mailbox the account opens
     /// (`settings::SharedMailbox`, by its `id`): its own records in a folder of this store's,
     /// under the same key and writer. It goes with the account's store (`wipe`), and its

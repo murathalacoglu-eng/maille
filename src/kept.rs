@@ -711,6 +711,7 @@ impl Maille {
         if let Some(client) = self.client_for(Some(&account)) {
             client.keep_listed_in(&db);
         }
+        db.enable_originals(self.settings.eml_accounts.contains(&account));
         self.dbs.insert(account, db);
         self.tend_fills(cx);
     }

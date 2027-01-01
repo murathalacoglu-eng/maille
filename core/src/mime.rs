@@ -161,6 +161,48 @@ pub fn attachment(raw: &[u8], attachment_id: &str, keys: &smime::Keys) -> Option
     is_attachment(&parsed, &part).then(|| part.decoded().into_owned())
 }
 
+/// Index only bounded, directly decodable text. Never open embedded objects,
+/// execute a document reader or fetch linked resources.
+pub(crate) fn attachment_text(raw: &[u8]) -> String {
+    const LIMIT: usize = 64 * 1024;
+    let mut out = String::new();
+    if raw.len() > 16 * 1024 * 1024 {
+        return out;
+    }
+    let Some(parsed) = parse(raw) else {
+        return out;
+    };
+    for part in own_parts(&parsed).take(256) {
+        if out.len() >= LIMIT {
+            break;
+        }
+        if part.decoded_len() > 512 * 1024 || !is_attachment(&parsed, &part) {
+            continue;
+        }
+        let html = part.is_content_type("text", "html");
+        if !(html
+            || part.is_content_type("text", "plain")
+            || part.is_content_type("text", "csv")
+            || part.is_content_type("text", "markdown")
+            || part.is_content_type("text", "tab-separated-values"))
+        {
+            continue;
+        }
+        let Some(text) = cut_text(&part) else {
+            continue;
+        };
+        let text = if html {
+            crate::signature::to_text(&text)
+        } else {
+            text
+        };
+        out.push('\n');
+        let end = text.floor_char_boundary((LIMIT - out.len()).min(text.len()));
+        out.push_str(&text[..end]);
+    }
+    out
+}
+
 /// Whether `id` is an attachment id `message` gives: a part's place.
 pub fn is_part_index(id: &str) -> bool {
     !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit())

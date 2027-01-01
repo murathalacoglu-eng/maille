@@ -18,9 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::filling::Keeping;
 use super::network::{Extended, extend, put_rows_right};
-use super::{
-    MailStore, Read, WITH_CONTENTS, all_mail_of, locked, mailboxes, note_done, overlap, rows_of,
-};
+use super::{MailStore, Read, all_mail_of, locked, mailboxes, note_done, overlap};
 use crate::listing::Row;
 use crate::mail::{self, View};
 
@@ -607,11 +605,9 @@ pub(super) fn keep_fetched(
 
 /// The newest threads kept without their messages, `?1` of them.
 pub(super) fn wanted_sql() -> String {
-    format!(
-        "SELECT id FROM threads WHERE rowid NOT IN {WITH_CONTENTS} AND {}
-         ORDER BY timestamp_ms DESC LIMIT ?1",
-        rows_of(false)
-    )
+    "SELECT t.id FROM fill_pending p CROSS JOIN threads t ON t.rowid = p.thread
+     ORDER BY p.stamp DESC, p.thread ASC LIMIT ?1"
+        .into()
 }
 
 /// Whether a failed fetch is the account's or the connection's (try again later, for
@@ -937,6 +933,7 @@ impl Teller<'_> {
 
 fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manner: Manner) {
     let mut waits = Waits::new(manner, pace);
+    let mut archiving = false;
     let mut passed = Passed::new();
     // How often those of a folder numbered anew were asked for again.
     let mut rounds = 0;
@@ -998,7 +995,9 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
             looks = RIGHT_TRIES;
         }
         let overlaps = downloads && waits.eager(started);
-        let step = if overlaps {
+        let step = if archiving {
+            Ok(Did::of(Step::Done))
+        } else if overlaps {
             overlap::keep_all(client, db, shared, &mut passed, &mut budget, &mut teller)
         } else {
             crate::quota::background_unless(&shared.hold, || step(client, db, &mut passed))
@@ -1027,6 +1026,17 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
                         if looks == 0 { Ok(did) } else { Err(error) }
                     }
                 }
+            }
+            step => step,
+        };
+        let step = match step {
+            Ok(did)
+                if did.step == Step::Done
+                    && db.originals.load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                archiving = true;
+                crate::quota::background_unless(&shared.hold, || db.fetch_original(client))
+                    .map(|more| if more { Did::kept() } else { did })
             }
             step => step,
         };

@@ -1,5 +1,15 @@
 # Maille değişiklikleri
 
+## 0.3.0
+
+- Eksik konuşmalar tarih sırasına göre kuyruktan alınır. Kayıt ve indirme durumu birlikte güncellenir. Eski yerel arşiv ilk açılışta bir kez taranır.
+- Büyük gövdeler ve HTML bölümleri ayrı, sıkıştırılmış dosyalarda tutulur. Önceki sürümden gelen büyük kayıtlar boşta küçük gruplar halinde taşınır. SQLite boşalan sayfaları yeniden kullanır. Veritabanı dosyası hemen küçülmeyebilir.
+- Yerel arama ilk sayfa hazır olduğunda sonuç toplamayı durdurur. Sık geçen sözcüklerin eşleşmeleri bellekte bit dizileriyle tutulur. Adres önerileri ad ve adreslerin aramaya uygun biçimini tekrar kullanır. İletide mevcut olan Gizli alıcılar da öğrenilir.
+- Ayarlar → Hesaplar → ilgili hesap → Depolama bölümündeki **Özgün iletileri .eml dosyalarında sakla** seçeneği varsayılan olarak kapalıdır. Açıldığında normal eşitlemenin ardından sunucudan ekleriyle birlikte özgün iletiler alınır. Seçtiğiniz saklama süresi uygulanır. Taslaklar, spam ve çöp kapsam dışıdır.
+- EML kopyaları hesap klasöründe `mail/originals` altında okunabilir biçimde tutulur. Yerel diske erişebilen biri bu dosyaları açabilir. Ek internet ve disk kullanımını dikkate alın. Seçeneği kapatmak yeni indirmeleri durdurur. Yerel postayı temizlemek bu dosyaları da siler. Sunucudaki silme ve saklama kuralları yerel kopyaları etkileyebilir. Kalıcı yedek için bağımsız kopya gerekir.
+- EML indirilirken düz metin, HTML, CSV, TSV ve Markdown eklerinin metni yerel aramaya katılır. Kaynak kullanımı için en fazla 16 MiB büyüklüğündeki iletilerin ilk 256 MIME bölümüne bakılır. Ek başına üst sınır 512 KiB, ileti başına dizine alınan ek metni 64 KiB’tır. PDF, Office ve taranmış görsel içeriği bu sürümün kapsamı dışındadır.
+- Yerel veritabanı şeması güncellendi. Eski sürümler bu yeni şemayı açamaz. Geçişten önce uygulama kapalıyken hesap klasörünüzü yedekleyin.
+
 ## 0.2.1
 
 - Hızlı klasörler açıkken sol menü daraltıldığında hesap simgeleri, okunmamış sayıları, birleşik gelen kutusu ve ayarlar görünür kalır.

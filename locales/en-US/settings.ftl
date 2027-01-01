@@ -824,6 +824,8 @@ settings-account-shared-add = Add
 settings-account-shared-checking = Checking…
 settings-account-shared-remove = Remove shared mailbox
 # The group title above the account's mail on this device.
+settings-account-eml = Keep original messages as .eml files
+settings-account-eml-detail = Downloads readable copies with attachments for the selected period. Uses extra disk space and data. Turn off to stop downloading. Clear kept mail to remove copies.
 settings-account-storage = Storage
 settings-account-storage-here = On this { -device }
 # { $messages } is settings-messages; { $date } a month and year, such as "January 2025".

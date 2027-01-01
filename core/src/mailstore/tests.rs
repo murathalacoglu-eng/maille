@@ -70,7 +70,7 @@ fn sqlite_does_not_count_its_memory() {
     let db = MailStore::temp();
     // SAFETY: reads one number, and takes nothing.
     assert_eq!(unsafe { rusqlite::ffi::sqlite3_memory_used() }, 0);
-    std::fs::remove_dir_all(db.path().parent().unwrap()).unwrap();
+    remove_db(&db);
 }
 
 #[test]
@@ -3864,7 +3864,7 @@ fn attachment_flags_are_kept_until_the_thread_changes_and_an_older_database_gain
         let version: i32 = old
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, SCHEMA);
     }
     let db = MailStore::open_at(&path, key).unwrap();
     let kept = db.page(View::Inbox, None, None, 10).unwrap();
@@ -4439,7 +4439,7 @@ fn rows_of_one_kind_are_found_through_the_index_on_their_ids() {
 }
 
 #[test]
-fn the_fills_counts_read_the_contents_index_alone() {
+fn fill_progress_and_next_batch_never_scan_bodies() {
     let db = MailStore::temp();
     // Conversations and message rows, some of either with their contents.
     let at = now_ms() - DAY;
@@ -4476,17 +4476,16 @@ fn the_fills_counts_read_the_contents_index_alone() {
         for most in [1, 5, 100] {
             assert_eq!(ids(&backfill::wanted_sql(), most)?, ids(&every, most)?);
         }
-        // Without the `+` of `WITH_CONTENTS`, SQLite looks each thread up in `contents`.
         for sql in [counts_sql(), backfill::wanted_sql()] {
             let plan = c
                 .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
                 .raw_query()
                 .mapped(|r| r.get::<_, String>(3))
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            let contents: Vec<_> = plan.iter().filter(|s| s.contains("contents")).collect();
-            assert_eq!(
-                contents,
-                ["SCAN contents USING COVERING INDEX contents_opened"],
+            assert!(
+                plan.iter().all(|s| !s.contains("contents")
+                    && !s.contains("TEMP B-TREE")
+                    && !s.contains("SCAN t ")),
                 "{sql}: {plan:?}"
             );
         }
@@ -5800,4 +5799,246 @@ fn an_answer_put_in_the_trash_does_not_clear_a_list_message() {
     assert!(!suspect(None));
     assert!(suspect(Some(crate::mail::Bin::Trash)));
     remove_db(&db);
+}
+
+#[test]
+fn fill_queue_tracks_rollback_changes_and_eviction() {
+    let db = MailStore::temp();
+    db.write(|tx| {
+        for i in 1..=3 {
+            put_thread(tx, &Fake::thread(&format!("t{i}"), &["INBOX"], i), None)?;
+        }
+        tx.execute_batch(
+            "INSERT INTO contents(thread, snippet, message_count, data, bytes, opened_ms)
+             SELECT rowid, '', 1, zeroblob(1), 1, 0 FROM threads WHERE id = 't2';",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(db.counts().unwrap(), (3, 1));
+    db.write(|tx| {
+        tx.execute_batch("SAVEPOINT before_change; DELETE FROM threads; ROLLBACK TO before_change; RELEASE before_change;")?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(db.counts().unwrap(), (3, 1));
+    db.write(|tx| {
+        tx.execute_batch("DELETE FROM contents; UPDATE threads SET timestamp_ms = 7 WHERE id = 't2'; DELETE FROM threads WHERE id = 't1';")?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(db.counts().unwrap(), (2, 0));
+    assert_eq!(
+        db.read(|c| Ok(c.query_row(&backfill::wanted_sql(), [1], |r| r.get::<_, String>(0))?))
+            .unwrap(),
+        "t2"
+    );
+    remove_db(&db);
+}
+
+#[test]
+#[ignore = "local performance comparison"]
+fn measure_incremental_fill() {
+    let db = MailStore::temp();
+    db.write(|tx| {
+        tx.execute_batch("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<100000)
+            INSERT INTO threads (rowid, id, sender, sender_address, subject, snippet, timestamp_ms,
+              message_count, unread, starred, labels, message_labels, senders, fetched_ms)
+            SELECT n, 't'||n, 'S', 's@example.com', 'Subject', '', n, 1, 0, 0, '[]', '[]','[]',0 FROM seq;
+            INSERT INTO contents(thread, snippet, message_count, data, bytes, opened_ms)
+            SELECT rowid, '', 1, zeroblob(1), 1, 0 FROM threads WHERE rowid > 1000;")?;
+        Ok(())
+    }).unwrap();
+    db.read(|c| {
+        let compare = |sql:&str| -> Result<_> {
+            let mut stmt=c.prepare(sql)?;
+            let start=std::time::Instant::now();
+            let mut out=vec![];
+            for _ in 0..20 {
+                out.push(stmt.query_map([32], |r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
+            }
+            Ok((start.elapsed(),out))
+        };
+        let (before, a) = compare(&format!("SELECT id FROM threads WHERE rowid NOT IN (SELECT +thread FROM contents) AND {} ORDER BY timestamp_ms DESC LIMIT ?1",rows_of(false)))?;
+        let (after, b) = compare(&backfill::wanted_sql())?;
+        assert_eq!(a,b);
+        assert_eq!(a[0].len(),32);
+        eprintln!("100k rows, 99% complete, 20 x 32: old={before:?} queue={after:?}");
+        Ok(())
+    }).unwrap();
+    remove_db(&db);
+}
+
+#[test]
+fn dense_hits_keep_the_gaps_and_sparse_extremes() {
+    let mut hits = Hits::default();
+    let mut ids = vec![i64::MIN, -1];
+    ids.extend((0..10000).filter(|i| i % 5 != 2));
+    ids.extend([100000, i64::MAX]);
+    for id in &ids {
+        hits.add(*id);
+    }
+    assert_eq!(hits.pages.len(), 3);
+    assert_eq!(hits.sparse.len(), 4);
+    for id in (-100..11000).chain([i64::MIN, i64::MAX, 100000]) {
+        assert_eq!(hits.has(id), ids.binary_search(&id).is_ok());
+    }
+}
+
+#[test]
+fn large_bodies_round_trip_and_clear_with_the_store() {
+    let store = Store::temp();
+    let db = MailStore::for_store(&store).unwrap();
+    let fake = fake_with(&[("a", &["INBOX"], 1_000)]);
+    page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
+    let mut messages = fake.thread("a").unwrap();
+    let text = "maillebody ".repeat(8000);
+    let html = format!("<div>{text}</div>");
+    messages[0].html = Some(html.clone());
+    messages[0].blocks[0].text = text.clone();
+    assert!(db.keep_thread("a", messages).unwrap());
+    db.read(|c| {
+        let types = c.query_row(
+            "SELECT typeof(data),typeof(html),length(data),length(html) FROM contents",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )?;
+        assert_eq!(types, ("text".into(), "blob".into(), 32, 32));
+        Ok(())
+    })
+    .unwrap();
+    db.close();
+    let db = MailStore::for_store(&store).unwrap();
+    let kept = db.thread("a").unwrap().unwrap();
+    assert!(kept.loaded);
+    assert_eq!(kept.body[0].text, text);
+    assert_eq!(kept.html.as_deref(), Some(html.as_str()));
+    assert_eq!(ids(&db.typed("maillebody", 2).unwrap()), ["a"]);
+    db.write(|tx| {
+        index(tx, 1)?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(ids(&db.typed("maillebody", 2).unwrap()), ["a"]);
+    let path = parts::root(db.path());
+    assert!(path.is_dir());
+    db.clear_soon();
+    assert_eq!(db.counts().unwrap(), (0, 0));
+    assert!(!path.exists());
+    remove_db(&db);
+}
+
+#[test]
+fn original_copies_are_opt_in_exact_searchable_and_cleared() {
+    let db = MailStore::temp();
+    let fake = fake_with(&[("a", &["INBOX"], 1_000)]);
+    page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
+    let mut messages = fake.thread("a").unwrap();
+    let key = "../../not-a-filename";
+    messages[0].key = key.into();
+    let raw=b"From: sender@example.com\r\nSubject: Document\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nHello\r\n--x\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename=\"readme.txt\"\r\n\r\nattachmentneedle\r\n--x--\r\n";
+    fake.originals
+        .lock()
+        .unwrap()
+        .insert(key.into(), raw.to_vec());
+    db.keep_thread("a", messages).unwrap();
+    assert!(!db.fetch_original(&*fake).unwrap());
+    assert!(db.original(key).is_none());
+    db.enable_originals(true);
+    assert!(db.fetch_original(&*fake).unwrap());
+    assert_eq!(db.original(key).as_deref(), Some(raw.as_slice()));
+    assert!(db.fetch_original(&*fake).unwrap());
+    assert!(!db.fetch_original(&*fake).unwrap());
+    assert_eq!(ids(&db.typed("attachmentneedle", 10).unwrap()), ["a"]);
+    let dir = db.path().with_file_name("originals");
+    assert!(dir.is_dir());
+    db.enable_originals(false);
+    assert!(db.original(key).is_none());
+    db.clear_soon();
+    assert_eq!(db.counts().unwrap(), (0, 0));
+    assert!(!dir.exists());
+    remove_db(&db);
+}
+
+#[test]
+fn old_bodies_move_incrementally_and_a_lost_part_returns_to_the_queue() {
+    let store = Store::temp();
+    let db = MailStore::for_store(&store).unwrap();
+    let fake = fake_with(&[("a", &["INBOX"], 1_000)]);
+    page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
+    db.keep_thread("a", fake.thread("a").unwrap()).unwrap();
+    let html = "body before upgrade ".repeat(5000);
+    let old = html.clone();
+    db.write(move |tx| {
+        tx.execute("UPDATE contents SET html=?1", [old])?;
+        tx.execute("DELETE FROM state WHERE key='body_parts_cursor'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(
+        db.ask(Lane::Main, parts::migrate_batch)
+            .unwrap()
+            .wait()
+            .unwrap()
+    );
+    assert!(
+        !db.ask(Lane::Main, parts::migrate_batch)
+            .unwrap()
+            .wait()
+            .unwrap()
+    );
+    assert_eq!(
+        db.thread("a").unwrap().unwrap().html.as_deref(),
+        Some(html.as_str())
+    );
+    let key = db
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT CAST(html AS TEXT) FROM contents", [], |r| {
+                    r.get::<_, String>(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(key.len(), 32);
+    std::fs::remove_file(
+        parts::root(db.path())
+            .join(&key[..2])
+            .join(format!("{key}.bin")),
+    )
+    .unwrap();
+    assert!(db.thread("a").unwrap().unwrap().html.is_none());
+    let missing = db.missing.clone();
+    db.ask(Lane::Main, move |db| parts::repair(db, &missing))
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(db.counts().unwrap(), (1, 0));
+    assert_eq!(db.wanted(1).unwrap(), ["a"]);
+    remove_db(&db);
+}
+
+#[test]
+fn upgrade_to_incremental_fill_preserves_kept_mail() {
+    let db = MailStore::temp();
+    let path = db.path().to_owned();
+    let fake = inbox(8);
+    page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
+    db.keep_thread("t1", fake.thread("t1").unwrap()).unwrap();
+    db.write(|tx|{
+        tx.execute_batch("DROP TRIGGER fill_listed; DROP TRIGGER fill_redated; DROP TRIGGER fill_forgotten;
+        DROP TRIGGER fill_kept; DROP TRIGGER fill_invalidated; DROP TABLE fill_pending; DROP TABLE fill_counts; PRAGMA user_version=2;")?;
+        Ok(())
+    }).unwrap();
+    db.close();
+    let again = MailStore::open_at(&path, DbKey::from_bytes([3; 32])).unwrap();
+    assert_eq!(again.counts().unwrap(), (8, 1));
+    assert!(again.thread("t1").unwrap().unwrap().loaded);
+    assert_eq!(again.wanted(2).unwrap(), ["t0", "t2"]);
+    remove_db(&again);
 }

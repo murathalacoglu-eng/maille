@@ -124,7 +124,7 @@ impl<'a, L: Fn(&str) -> Option<String>> Asked<'a, L> {
             Some(met) => met,
             None => {
                 let kept = db
-                    .prepare_cached("SELECT data FROM contents WHERE thread = ?1")?
+                    .prepare_cached("SELECT c.data FROM loaded_contents c WHERE thread = ?1")?
                     .query_row([rowid], |kept| {
                         Ok(serde_json::from_slice::<Headers>(
                             kept.get_ref(0)?.as_blob()?,

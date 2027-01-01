@@ -347,7 +347,7 @@ impl MailStore {
         let kept: Option<(Vec<u8>, Option<String>, String)> = self.read(|db| {
             Ok(db
                 .prepare_cached(
-                    "SELECT c.data, c.html, t.subject FROM contents c
+                    "SELECT c.data, c.html, t.subject FROM loaded_contents c
                      JOIN threads t ON t.rowid = c.thread WHERE t.id = ?1",
                 )?
                 .query_row([thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -420,7 +420,7 @@ impl MailStore {
             }
             let from: i64 = get_value(tx, LISTS_SETTLED_TO)?.unwrap_or(0);
             let mut statement = tx.prepare_cached(
-                "SELECT c.thread, c.data, t.id FROM contents c
+                "SELECT c.thread, c.data, t.id FROM loaded_contents c
                  JOIN threads t ON t.rowid = c.thread
                  WHERE c.thread > ?1 ORDER BY c.thread",
             )?;

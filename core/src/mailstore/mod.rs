@@ -29,7 +29,9 @@ mod lanes;
 mod lists;
 mod near;
 mod network;
+mod originals;
 mod overlap;
+mod parts;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -64,7 +66,7 @@ pub use network::{
 
 /// The schema's version, in `PRAGMA user_version`: 2 added `threads.authenticity`
 /// (`migrate`).
-const SCHEMA: i32 = 2;
+const SCHEMA: i32 = 3;
 /// Read connections kept open.
 const READERS: usize = 4;
 /// How long the database goes unused before its connections let go of the pages they keep
@@ -221,6 +223,8 @@ pub struct MailStore {
     /// The search index's words, once a search looked among them (`near`).
     words: Arc<near::KeptWords>,
     closed: AtomicBool,
+    originals: AtomicBool,
+    missing: parts::Missing,
     /// The account's record store, where the apps keep its labels (`listing::META`):
     /// whether a label is a shared mailbox's folder. `None` for a database of its own.
     records: Option<Store>,
@@ -250,8 +254,7 @@ impl MailStore {
         {
             return Ok(db);
         }
-        let mut db = Self::open_at(&path, store.db_key().clone())?;
-        db.records = Some(store.reader());
+        let db = Self::open_records(&path, store.db_key().clone(), Some(store.reader()))?;
         let db = Arc::new(db);
         open.retain(|_, db| db.strong_count() > 0);
         open.insert(path.clone(), Arc::downgrade(&db));
@@ -269,7 +272,11 @@ impl MailStore {
     /// (`unreadable`), is removed and made afresh: it only ever holds what the server has.
     /// Any other error (busy, locked, out of space, no access) may pass, so the files stay
     /// for the next try and the error goes to the caller.
+    #[cfg(any(test, feature = "test-support"))]
     fn open_at(path: &Path, key: DbKey) -> Result<Self> {
+        Self::open_records(path, key, None)
+    }
+    fn open_records(path: &Path, key: DbKey, records: Option<Store>) -> Result<Self> {
         let folder = path.parent().context("the mail database has no folder")?;
         std::fs::create_dir_all(folder).context("creating the mail database folder")?;
         restrict(folder, 0o700);
@@ -281,7 +288,14 @@ impl MailStore {
             }
             Err(error) => return Err(error),
         };
+        let missing = parts::Missing::default();
+        let repair = missing.clone();
+        let can_migrate = records.is_some();
+        parts::register(&connection, records.as_ref(), true, missing.clone())?;
         migrate(&mut connection)?;
+        parts::install(&connection)?;
+        originals::install(&connection)?;
+        let writer_path = path.to_owned();
         index_quotes(&mut connection)?;
         refetch_html_cut_by_old_limits(&mut connection)?;
         refetch_smime(&mut connection)?;
@@ -289,6 +303,7 @@ impl MailStore {
         refetch_signed_sender(&mut connection)?;
         refetch_mislabelled_pictures(&mut connection)?;
         tidy(&mut connection)?;
+        keep_fill_queue(&mut connection)?;
         set_automerge(&connection)?;
         for file in files_of(path) {
             restrict(&file, 0o600);
@@ -306,6 +321,8 @@ impl MailStore {
             .spawn(move || {
                 ON_WRITER.set(true);
                 let mut connection = connection;
+                let mut migrating = can_migrate;
+                let mut sweeping = true;
                 loop {
                     match jobs.next(QUIET) {
                         Next::Job(lane, (job, from)) => {
@@ -339,7 +356,19 @@ impl MailStore {
                             jobs.finish(lane, writes);
                         }
                         Next::Quiet => {
-                            if idle.swap(false, Ordering::SeqCst) {
+                            let worked = idle.swap(false, Ordering::SeqCst);
+                            if !locked(&repair).is_empty() {
+                                let _ = parts::repair(&mut connection, &repair);
+                                sweeping = true;
+                            }
+                            if migrating {
+                                migrating = parts::migrate_batch(&mut connection).unwrap_or(false);
+                            }
+                            if worked || sweeping {
+                                sweeping =
+                                    parts::sweep(&mut connection, &writer_path).unwrap_or(false);
+                            }
+                            if worked || migrating {
                                 release_memory(&connection, &idle_readers);
                                 *locked(&idle_words) = None;
                             }
@@ -359,7 +388,9 @@ impl MailStore {
             used,
             words,
             closed: AtomicBool::new(false),
-            records: None,
+            originals: AtomicBool::new(false),
+            missing,
+            records,
         })
     }
 
@@ -492,7 +523,11 @@ impl MailStore {
         let connection = locked(&self.readers).pop();
         let connection = match connection {
             Some(connection) => connection,
-            None => connect(&self.path, &self.key, false)?,
+            None => {
+                let db = connect(&self.path, &self.key, false)?;
+                parts::register(&db, self.records.as_ref(), false, self.missing.clone())?;
+                db
+            }
         };
         let answer = look(&connection);
         self.used.store(true, Ordering::SeqCst);
@@ -544,13 +579,13 @@ impl MailStore {
     /// window stay, and what was put right once stays so (`ONCE`): without its marks, the
     /// next opening would let mail kept since go, to be downloaded again.
     pub fn clear_soon(&self) {
-        self.hand_over(Box::new(|connection| {
+        let path = self.path.clone();
+        self.hand_over(Box::new(move |connection| {
             let cleared = in_transaction(connection, |tx| {
                 let marks: Vec<String> = ONCE.iter().map(|mark| format!("'{mark}'")).collect();
                 tx.execute_batch(&format!(
                     "DELETE FROM search; DELETE FROM members; DELETE FROM met; DELETE FROM near_words;
-                     DELETE FROM contents;
-                     DELETE FROM threads; DELETE FROM mailboxes; DELETE FROM listed;
+                     DELETE FROM threads; DELETE FROM discarded_parts; DELETE FROM mailboxes; DELETE FROM listed;
                      DELETE FROM state
                        WHERE key NOT IN ('imported', 'window', 'fill_bytes', {});",
                     marks.join(", ")
@@ -568,6 +603,7 @@ impl MailStore {
                 );
                 return;
             }
+            parts::clear(&path);
             // Outside a transaction, which VACUUM cannot run in. A reader still holding the
             // log only keeps the checkpoint from emptying it this time.
             if let Err(error) = compact(connection) {
@@ -637,7 +673,7 @@ impl MailStore {
         self.write(move |tx| {
             let unsettled: Vec<(i64, Vec<u8>)> = tx
                 .prepare_cached(
-                    "SELECT c.thread, c.data FROM contents c JOIN threads t ON t.rowid = c.thread
+                    "SELECT c.thread, c.data FROM loaded_contents c JOIN threads t ON t.rowid = c.thread
                      WHERE t.attachments IS NULL OR t.invite IS NULL LIMIT ?1",
                 )?
                 .query_map([most as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -826,15 +862,11 @@ impl MailStore {
         let looked = self.read_to_search(|db| {
             let db = db.unchecked_transaction()?;
             let matching = near::widened(&db, &self.words, query, matching)?;
-            let found = newest_found(&db, &matching, false, usize::MAX, first)?;
-            if rest.is_empty() {
-                return Ok(found.len());
-            }
             let mut count = 0;
-            for rowid in found {
-                crate::quota::go_on()?;
-                count += usize::from(asked.matches(&db, rowid)?);
-            }
+            visit_found(&db, &matching, false, first, |rowid| {
+                count += usize::from(rest.is_empty() || asked.matches(&db, rowid)?);
+                Ok(true)
+            })?;
             Ok(count)
         });
         self.keep_learned(asked.learned());
@@ -895,13 +927,15 @@ impl MailStore {
         };
         // A row still to be settled may not be found in the end: they are read one after the
         // other, newest first, until enough are found or the index has no more.
-        let most = if rest.is_empty() { count } else { usize::MAX };
+        if count == 0 {
+            return Ok(());
+        }
         let asked = answers::Asked::new(&rest, label);
         let looked = self.read_to_search(|db| {
             // One look at the database, so the rows are the ones the index found.
             let db = db.unchecked_transaction()?;
             let mut read = db.prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM threads t LEFT JOIN contents c ON c.thread = t.rowid
+                "SELECT {COLUMNS} FROM threads t LEFT JOIN loaded_contents c ON c.thread = t.rowid
                  WHERE t.rowid = ?1"
             ))?;
             // Where the page before ended, in the order rows are listed.
@@ -920,19 +954,14 @@ impl MailStore {
             };
             let matching = near::widened(&db, &self.words, query, matching)?;
             let mut found = 0;
-            for rowid in newest_found(&db, &matching, messages, most, past)? {
-                if found == count {
-                    break;
-                }
-                // Given up on: something else is typed by now (`quota::unless`).
-                crate::quota::go_on()?;
+            visit_found(&db, &matching, messages, past, |rowid| {
                 if rest.is_empty() || asked.matches(&db, rowid)? {
                     let (_, row) = read.query_row([rowid], |row| read_row(row, false, None))?;
                     found += 1;
                     each(row);
                 }
-            }
-            Ok(())
+                Ok(found < count)
+            })
         });
         self.keep_learned(asked.learned());
         looked
@@ -1349,6 +1378,7 @@ fn connect(path: &Path, key: &DbKey, writer: bool) -> Result<Connection> {
     connection.execute_batch(
         "PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA synchronous = NORMAL;",
     )?;
+    parts::view(&connection)?;
     if writer {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "cache_size", WRITER_CACHE)?;
@@ -1427,6 +1457,7 @@ fn unreadable(error: &anyhow::Error) -> bool {
 }
 
 fn remove_files(path: &Path) {
+    parts::clear(path);
     for file in files_of(path) {
         let _ = std::fs::remove_file(file);
     }
@@ -1450,6 +1481,11 @@ fn migrate(connection: &mut Connection) -> Result<()> {
         bail!("the mail database is from a newer Maille");
     }
     let tx = connection.transaction()?;
+    if version == 2 {
+        tx.pragma_update(None, "user_version", SCHEMA)?;
+        tx.commit()?;
+        return Ok(());
+    }
     if version == 1 {
         // Rows kept before `authenticity` was read: Unknown (NULL) until listed again. Their
         // brand domain was read from whichever `Authentication-Results` came first, which a
@@ -1709,14 +1745,14 @@ fn keep_message_ids(connection: &mut Connection) -> Result<()> {
         "INSERT OR IGNORE INTO message_ids (message_id, thread)
          SELECT id, thread FROM (
            SELECT trim(json_extract(CAST(data AS TEXT), '$.header.message_id')) AS id,
-             thread FROM contents WHERE json_valid(CAST(data AS TEXT))
+             thread FROM loaded_contents WHERE json_valid(CAST(data AS TEXT))
            UNION ALL
            SELECT trim(json_extract(e.value, '$.header.message_id')), c.thread
-             FROM contents c, json_each(CAST(c.data AS TEXT), '$.earlier') e
+             FROM loaded_contents c, json_each(CAST(c.data AS TEXT), '$.earlier') e
              WHERE json_valid(CAST(c.data AS TEXT))
            UNION ALL
            SELECT trim(json_extract(e.value, '$.header.message_id')), c.thread
-             FROM contents c, json_each(CAST(c.data AS TEXT), '$.aside') e
+             FROM loaded_contents c, json_each(CAST(c.data AS TEXT), '$.aside') e
              WHERE json_valid(CAST(c.data AS TEXT))
          )
          WHERE id LIKE '<%>' AND length(id) BETWEEN 3 AND 998 AND instr(id, ' ') = 0
@@ -1781,10 +1817,10 @@ fn refetch_html_cut_by_old_limits(connection: &mut Connection) -> Result<()> {
     once(
         connection,
         HTML_LIMITS_RAISED,
-        "DELETE FROM contents
+        "DELETE FROM contents WHERE thread IN (SELECT thread FROM loaded_contents
          WHERE html IS NULL OR html LIKE '%cid:%'
             OR CAST(data AS TEXT) LIKE '%\"html\":null%'
-            OR CAST(data AS TEXT) LIKE '%cid:%'",
+            OR CAST(data AS TEXT) LIKE '%cid:%')",
     )
 }
 
@@ -1797,7 +1833,7 @@ fn refetch_smime(connection: &mut Connection) -> Result<()> {
     once(
         connection,
         SMIME_READ,
-        "DELETE FROM contents WHERE CAST(data AS TEXT) LIKE '%pkcs7%'",
+        "DELETE FROM contents WHERE thread IN (SELECT thread FROM loaded_contents WHERE CAST(data AS TEXT) LIKE '%pkcs7%')",
     )
 }
 
@@ -1811,10 +1847,10 @@ fn refetch_openpgp_misread(connection: &mut Connection) -> Result<()> {
     once(
         connection,
         OPENPGP_MISREAD,
-        "DELETE FROM contents
+        "DELETE FROM contents WHERE thread IN (SELECT thread FROM loaded_contents
          WHERE CAST(data AS TEXT) LIKE '%pgp-signature%'
             OR CAST(data AS TEXT) LIKE '%pgp-encrypted%'
-            OR CAST(data AS TEXT) LIKE '%encrypted.asc%'",
+            OR CAST(data AS TEXT) LIKE '%encrypted.asc%')",
     )
 }
 
@@ -1833,9 +1869,9 @@ fn refetch_signed_sender(connection: &mut Connection) -> Result<()> {
     once(
         connection,
         SIGNED_SENDER,
-        "DELETE FROM contents
+        "DELETE FROM contents WHERE thread IN (SELECT thread FROM loaded_contents
          WHERE CAST(data AS TEXT) LIKE '%\"verdict\":%'
-            OR CAST(data AS TEXT) LIKE '%\"encryption\":%'",
+            OR CAST(data AS TEXT) LIKE '%\"encryption\":%')",
     )
 }
 
@@ -1848,8 +1884,8 @@ fn refetch_mislabelled_pictures(connection: &mut Connection) -> Result<()> {
     once(
         connection,
         PICTURES_BY_BYTES,
-        "DELETE FROM contents
-         WHERE html LIKE '%cid:%' OR CAST(data AS TEXT) LIKE '%cid:%'",
+        "DELETE FROM contents WHERE thread IN (SELECT thread FROM loaded_contents
+         WHERE html LIKE '%cid:%' OR CAST(data AS TEXT) LIKE '%cid:%')",
     )
 }
 
@@ -1878,7 +1914,7 @@ fn keep_decrypted(connection: &mut Connection) -> Result<()> {
     let tx = connection.transaction()?;
     let kept: Vec<(i64, Vec<u8>)> = tx
         .prepare(
-            "SELECT t.rowid, c.data FROM contents c JOIN threads t ON t.rowid = c.thread
+            "SELECT t.rowid, c.data FROM loaded_contents c JOIN threads t ON t.rowid = c.thread
              WHERE CAST(c.data AS TEXT) LIKE '%\"encryption\":%'
                AND c.snippet = t.snippet AND c.message_count = t.message_count",
         )?
@@ -1941,7 +1977,7 @@ fn index_quotes(connection: &mut Connection) -> Result<()> {
     }
     let rows: Vec<i64> = tx
         .prepare(
-            "SELECT thread FROM contents
+            "SELECT thread FROM loaded_contents
              WHERE html LIKE '%gmail_quote%' OR CAST(data AS TEXT) LIKE '%gmail_quote%'",
         )?
         .query_map([], |r| r.get(0))?
@@ -1987,18 +2023,68 @@ fn rows_of(messages: bool) -> &'static str {
     &KINDS[usize::from(messages)]
 }
 
-/// The rows of the threads kept with their messages, in SQL, for `rowid IN`: read once from
-/// the small index on `contents.opened_ms`, which holds them. Without the `+`, SQLite looks
-/// each thread up in `contents` instead, reading and decrypting about a page for each.
-const WITH_CONTENTS: &str = "(SELECT +thread FROM contents)";
+/// Keep the work left to download in time order. Both queue changes and progress
+/// belong to the same transaction as the mail, including cascades and rollback.
+/// Only an upgrade from a database without this table needs the full index scan.
+fn keep_fill_queue(db: &mut Connection) -> Result<()> {
+    if db.table_exists(None, "fill_pending")? {
+        return Ok(());
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.table_exists(None, "fill_pending")? {
+        return Ok(());
+    }
+    let kind = rows_of(false);
+    let new = kind.replace("id ", "NEW.id ");
+    let old = kind.replace("id ", "OLD.id ");
+    tx.execute_batch(&format!(
+        "CREATE TABLE fill_pending (
+           thread INTEGER PRIMARY KEY REFERENCES threads(rowid) ON DELETE CASCADE,
+           stamp INTEGER NOT NULL
+         );
+         INSERT INTO fill_pending
+           SELECT rowid, timestamp_ms FROM threads WHERE {kind}
+             AND rowid NOT IN (SELECT +thread FROM contents);
+         CREATE INDEX fill_next ON fill_pending(stamp DESC, thread ASC);
+         CREATE TABLE fill_counts (
+           singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+           total INTEGER NOT NULL, pending INTEGER NOT NULL
+         );
+         INSERT INTO fill_counts VALUES (
+           1, (SELECT count(*) FROM threads WHERE {kind}), (SELECT count(*) FROM fill_pending)
+         );
+         CREATE TRIGGER fill_queued AFTER INSERT ON fill_pending BEGIN
+           UPDATE fill_counts SET pending = pending + 1;
+         END;
+         CREATE TRIGGER fill_removed AFTER DELETE ON fill_pending BEGIN
+           UPDATE fill_counts SET pending = pending - 1;
+         END;
+         CREATE TRIGGER fill_listed AFTER INSERT ON threads WHEN {new} BEGIN
+           UPDATE fill_counts SET total = total + 1;
+           INSERT INTO fill_pending VALUES (NEW.rowid, NEW.timestamp_ms);
+         END;
+         CREATE TRIGGER fill_redated AFTER UPDATE OF timestamp_ms ON threads
+           WHEN NEW.timestamp_ms <> OLD.timestamp_ms BEGIN
+           UPDATE fill_pending SET stamp = NEW.timestamp_ms WHERE thread = NEW.rowid;
+         END;
+         CREATE TRIGGER fill_forgotten AFTER DELETE ON threads WHEN {old} BEGIN
+           UPDATE fill_counts SET total = total - 1;
+         END;
+         CREATE TRIGGER fill_kept AFTER INSERT ON contents BEGIN
+           DELETE FROM fill_pending WHERE thread = NEW.thread;
+         END;
+         CREATE TRIGGER fill_invalidated AFTER DELETE ON contents BEGIN
+           INSERT INTO fill_pending SELECT rowid, timestamp_ms FROM threads
+             WHERE rowid = OLD.thread AND {kind};
+         END;"
+    ))?;
+    tx.commit()?;
+    Ok(())
+}
 
-/// `MailStore::counts`: the threads kept, and how many of them with their messages.
+/// Total conversations and conversations with bodies. Independent of archive size.
 fn counts_sql() -> String {
-    format!(
-        "SELECT count(*), count(CASE WHEN rowid IN {WITH_CONTENTS} THEN 1 END)
-         FROM threads WHERE {}",
-        rows_of(false)
-    )
+    "SELECT total, total - pending FROM fill_counts WHERE singleton = 1".into()
 }
 
 /// What sorts right after every text that starts with `prefix` (ASCII, never empty): those
@@ -2676,8 +2762,44 @@ fn kept_sql() -> String {
 /// kept, and looking all of that up to sort it takes far longer.
 const LOOK_UP: usize = if cfg!(test) { 10 } else { 1000 };
 
-/// The rows a search finds (`matching`), newest first: `most` at most, none a shared
-/// mailbox's, and only those listed after `past` (a row's time and rowid).
+/// FTS produces ascending ids. Keep sparse stretches as ids and dense stretches
+/// as bitmaps. A large jump in rowids never allocates space for the gap.
+#[derive(Default)]
+struct Hits {
+    sparse: Vec<i64>,
+    pages: Vec<(i64, Box<[u64; 64]>)>,
+}
+
+impl Hits {
+    fn add(&mut self, id: i64) {
+        let page = id >> 12;
+        if self.pages.last().is_none_or(|p| p.0 != page) {
+            self.sparse.push(id);
+            let Some(start) = self.sparse.len().checked_sub(128) else {
+                return;
+            };
+            if self.sparse[start] >> 12 != page {
+                return;
+            }
+            let mut bits = Box::new([0u64; 64]);
+            for n in self.sparse.drain(start..) {
+                bits[((n >> 6) & 63) as usize] |= 1u64 << (n & 63);
+            }
+            self.pages.push((page, bits));
+        } else if let Some((_, bits)) = self.pages.last_mut() {
+            bits[((id >> 6) & 63) as usize] |= 1u64 << (id & 63);
+        }
+    }
+
+    fn has(&self, id: i64) -> bool {
+        match self.pages.binary_search_by_key(&(id >> 12), |p| p.0) {
+            Ok(i) => self.pages[i].1[((id >> 6) & 63) as usize] & (1u64 << (id & 63)) != 0,
+            Err(_) => self.sparse.binary_search(&id).is_ok(),
+        }
+    }
+}
+
+#[cfg(test)]
 fn newest_found(
     db: &Connection,
     matching: &Found,
@@ -2685,6 +2807,24 @@ fn newest_found(
     most: usize,
     past: (i64, i64),
 ) -> Result<Vec<i64>> {
+    let mut rows = vec![];
+    if most > 0 {
+        visit_found(db, matching, messages, past, |id| {
+            rows.push(id);
+            Ok(rows.len() < most)
+        })?;
+    }
+    Ok(rows)
+}
+
+/// Deliver candidates directly to the filter, stopping as soon as the page is full.
+fn visit_found(
+    db: &Connection,
+    matching: &Found,
+    messages: bool,
+    past: (i64, i64),
+    mut visit: impl FnMut(i64) -> Result<bool>,
+) -> Result<()> {
     crate::quota::go_on()?;
     let listed = format!(
         "{} AND NOT EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?1)
@@ -2699,51 +2839,74 @@ fn newest_found(
                 true => "(attachments = 1 OR invite = 1)",
                 false => "attachments = 0 AND invite = 0",
             };
-            return Ok(db
-                .prepare_cached(&newest_first_sql(&format!("{files} AND {listed}")))?
-                .query_map(params![mail::SHARED, past.0, past.1], |row| row.get(0))?
-                .take(most)
-                .collect::<rusqlite::Result<_>>()?);
+            let mut stmt =
+                db.prepare_cached(&newest_first_sql(&format!("{files} AND {listed}")))?;
+            let mut rows = stmt.query(params![mail::SHARED, past.0, past.1])?;
+            while let Some(row) = rows.next()? {
+                crate::quota::go_on()?;
+                if !visit(row.get(0)?)? {
+                    break;
+                }
+            }
+            return Ok(());
         }
     };
-    let mut found = db
-        .prepare_cached("SELECT rowid FROM search WHERE search MATCH ?1")?
-        .query_map([words], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<i64>>>()?;
-    if !named.is_empty() {
-        found.extend(named);
-        found.sort_unstable();
-        found.dedup();
+    let mut hits = Hits::default();
+    let mut names = named.clone();
+    names.sort_unstable();
+    names.dedup();
+    let mut names = names.into_iter().peekable();
+    let mut stmt =
+        db.prepare_cached("SELECT rowid FROM search WHERE search MATCH ?1 ORDER BY rowid")?;
+    let mut rows = stmt.query([words])?;
+    let mut n = 0;
+    while let Some(row) = rows.next()? {
+        if n % 256 == 0 {
+            crate::quota::go_on()?;
+        }
+        n += 1;
+        let id: i64 = row.get(0)?;
+        while let Some(name) = names.next_if(|name| *name <= id) {
+            if name != id {
+                hits.add(name);
+            }
+        }
+        hits.add(id);
+    }
+    for name in names {
+        hits.add(name);
     }
     crate::quota::go_on()?;
-    if found.len() <= LOOK_UP {
+    if hits.pages.is_empty() && hits.sparse.len() <= LOOK_UP {
         let mut look = db.prepare_cached(&format!(
             "SELECT timestamp_ms, rowid FROM threads WHERE rowid = ?4 AND {listed}"
         ))?;
         let mut rows: Vec<(i64, i64)> = Vec::new();
-        for rowid in found {
+        for rowid in hits.sparse {
             let row = look.query_row(params![mail::SHARED, past.0, past.1, rowid], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             });
             rows.extend(row.optional()?);
         }
         rows.sort_unstable_by(|a, b| b.cmp(a));
-        rows.truncate(most);
-        return Ok(rows.into_iter().map(|(_, rowid)| rowid).collect());
+        for (_, id) in rows {
+            crate::quota::go_on()?;
+            if !visit(id)? {
+                break;
+            }
+        }
+        return Ok(());
     }
-    found.sort_unstable();
-    let mut newest = Vec::new();
     let mut every = db.prepare_cached(&newest_first_sql(&listed))?;
     let mut rows = every.query(params![mail::SHARED, past.0, past.1])?;
-    while newest.len() < most
-        && let Some(row) = rows.next()?
-    {
+    while let Some(row) = rows.next()? {
+        crate::quota::go_on()?;
         let rowid = row.get(0)?;
-        if found.binary_search(&rowid).is_ok() {
-            newest.push(rowid);
+        if hits.has(rowid) && !visit(rowid)? {
+            break;
         }
     }
-    Ok(newest)
+    Ok(())
 }
 
 /// Every kept row that is `listed`, newest first, from the index that has all it takes
@@ -2911,7 +3074,7 @@ fn stored_thread(db: &Connection, id: &str) -> Result<Option<Kept>> {
 /// A thread's row, with its messages when they are kept and still current.
 fn kept_row(db: &Connection, id: &str, view: Option<View>) -> Result<Option<Row>> {
     let mut statement = db.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM threads t LEFT JOIN contents c ON c.thread = t.rowid
+        "SELECT {COLUMNS} FROM threads t LEFT JOIN loaded_contents c ON c.thread = t.rowid
          WHERE t.id = ?1"
     ))?;
     Ok(statement
@@ -2943,7 +3106,7 @@ fn previewed_again(tx: &Transaction, summary: &Summary) -> Result<bool> {
     }
     let kept: Option<Vec<u8>> = tx
         .prepare_cached(
-            "SELECT c.data FROM threads t JOIN contents c ON c.thread = t.rowid
+            "SELECT c.data FROM threads t JOIN loaded_contents c ON c.thread = t.rowid
              WHERE t.id = ?1 AND t.timestamp_ms = ?2 AND c.message_count = ?3
                AND c.snippet <> ?4",
         )?
@@ -3241,7 +3404,7 @@ fn index(tx: &Transaction, rowid: i64) -> Result<()> {
     let (row, data, html): ((String, String, String), Option<Vec<u8>>, Option<String>) = tx
         .prepare_cached(&format!(
             "SELECT {INDEXED}, c.data, c.html
-             FROM threads t LEFT JOIN contents c ON c.thread = t.rowid WHERE t.rowid = ?1"
+             FROM threads t LEFT JOIN loaded_contents c ON c.thread = t.rowid WHERE t.rowid = ?1"
         ))?
         .query_row(params![rowid], |r| {
             Ok(((r.get(0)?, r.get(1)?, r.get(2)?), r.get(3)?, r.get(4)?))
@@ -3286,6 +3449,7 @@ fn put_entry(
 ) -> Result<()> {
     people.push_str(&words.people);
     text.push_str(&words.text);
+    originals::append(tx, rowid, &mut text)?;
     let subject = words.subject.as_ref().unwrap_or(&subject);
     tx.prepare_cached("DELETE FROM search WHERE rowid = ?1")?
         .execute(params![rowid])?;
@@ -3358,7 +3522,8 @@ fn put_data(
     let bytes = data.len() + html.map_or(0, str::len);
     tx.prepare_cached(
         "INSERT INTO contents (thread, snippet, message_count, data, html, bytes, opened_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         VALUES (?1, ?2, ?3, CASE WHEN length(?4)>=65536 THEN mail_pack(?4) ELSE ?4 END,
+           CASE WHEN octet_length(?5)>=65536 THEN mail_pack(?5) ELSE ?5 END, ?6, ?7)
          ON CONFLICT (thread) DO UPDATE SET snippet = excluded.snippet,
            message_count = excluded.message_count, data = excluded.data, html = excluded.html,
            bytes = excluded.bytes, opened_ms = excluded.opened_ms",
@@ -3562,6 +3727,7 @@ impl Content {
             for person in std::iter::once(&header.from)
                 .chain(&header.to)
                 .chain(&header.cc)
+                .chain(&header.bcc)
             {
                 people.push(' ');
                 people.push_str(&person.name);

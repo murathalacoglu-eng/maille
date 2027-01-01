@@ -325,7 +325,7 @@ impl MailStore {
             }
             let from: i64 = get_value(tx, FILES_SETTLED_TO)?.unwrap_or(0);
             let mut statement = tx.prepare_cached(
-                "SELECT c.thread, c.data, t.id FROM contents c
+                "SELECT c.thread, c.data, t.id FROM loaded_contents c
                  JOIN threads t ON t.rowid = c.thread
                  WHERE c.thread > ?1 ORDER BY c.thread",
             )?;

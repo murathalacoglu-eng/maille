@@ -238,6 +238,8 @@ pub struct Settings {
     /// account without one of its own in `keep_mail_for`. One year unless chosen (settings
     /// kept before it too).
     pub keep_mail: crate::mailstore::Window,
+    /// Accounts explicitly opted into readable local RFC 5322 files.
+    pub eml_accounts: std::collections::BTreeSet<String>,
     /// "Keep mail on this Mac for", chosen for one account: by account id. Read and change
     /// it through `keep_mail_of` and `set_keep_mail_of`.
     pub keep_mail_for: std::collections::HashMap<String, crate::mailstore::Window>,
@@ -1645,6 +1647,7 @@ impl Default for Settings {
             language: None,
             keep_mail: crate::mailstore::Window::default(),
             keep_mail_for: Default::default(),
+            eml_accounts: Default::default(),
             smime: Default::default(),
             openpgp: Default::default(),
             scheme: Default::default(),

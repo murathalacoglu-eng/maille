@@ -296,7 +296,7 @@ impl MailStore {
             let (at, rowid): Place = get_value(db, INBOX_PROOF_AT)?.unwrap_or((i64::MAX, i64::MAX));
             let mut statement = db.prepare_cached(&format!(
                 "SELECT id, timestamp_ms, rowid,
-                   EXISTS (SELECT 1 FROM contents c WHERE c.thread = threads.rowid
+                   EXISTS (SELECT 1 FROM loaded_contents c WHERE c.thread = threads.rowid
                      AND CAST(c.data AS TEXT) NOT LIKE '%\"proof\":%')
                  FROM threads
                  WHERE (timestamp_ms, rowid) < (?1, ?2) AND labels LIKE '%\"INBOX\"%' AND {}
