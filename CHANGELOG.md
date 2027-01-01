@@ -1,5 +1,9 @@
 # Maille değişiklikleri
 
+## 0.3.1
+
+- Windows 10 ve 11’de en üst pencere başlık çubuğunun arka planı #DAE2F9 oldu. Yüksek karşıtlık açıkken Windows renkleri kullanılır.
+
 ## 0.3.0
 
 - Eksik konuşmalar tarih sırasına göre kuyruktan alınır. Kayıt ve indirme durumu birlikte güncellenir. Eski yerel arşiv ilk açılışta bir kez taranır.

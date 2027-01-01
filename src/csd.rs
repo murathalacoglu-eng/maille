@@ -37,6 +37,26 @@ use crate::a11y::Accessible as _;
 use crate::theme::Theme;
 use crate::ui::{OwnPress, dp, icon, to_screen};
 
+#[cfg(target_os = "windows")]
+#[path = "csd/windows_caption.rs"]
+mod windows_caption;
+
+#[cfg(target_os = "windows")]
+pub(crate) const CAPTION_RGB: u32 = 0xdae2f9;
+
+pub(crate) fn client_caption() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        static CLIENT: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| crate::usage::system_version() != "11");
+        *CLIENT
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
 /// How far in from the window's edge a press resizes it (points); twice that at a corner.
 const EDGE: f32 = 6.;
 
@@ -205,6 +225,12 @@ fn margins(window: AnyWindowHandle) -> [Pixels; 4] {
 pub fn content_size(window: &Window) -> gpui::Size<Pixels> {
     let [left, top, right, bottom] = margins(window.window_handle());
     let size = window.viewport_size();
+    #[cfg(target_os = "windows")]
+    let top = if windows_caption::handle(window).is_some() {
+        px(windows_caption::HEIGHT)
+    } else {
+        top
+    };
     gpui::size(
         (size.width - left - right).max(px(0.)),
         (size.height - top - bottom).max(px(0.)),
@@ -229,6 +255,16 @@ pub fn window(window: &mut Window, t: &Theme, content: impl IntoElement) -> AnyE
     // noted, for the builders with no window at hand (`a11y::listening`).
     crate::a11y::note_listening(window);
     let handle = window.window_handle();
+    #[cfg(target_os = "windows")]
+    if let Some(hwnd) = windows_caption::handle(window) {
+        return div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(windows_caption::bar(hwnd, window))
+            .child(div().relative().flex_1().min_h_0().w_full().child(content))
+            .into_any_element();
+    }
     let tiling = match window.window_decorations() {
         Decorations::Client { tiling } if crate::session::wayland() => tiling,
         _ => {

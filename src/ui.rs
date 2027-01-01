@@ -213,9 +213,8 @@ pub fn app_window(
         display_id,
         titlebar: Some(gpui::TitlebarOptions {
             title: Some(title.into()),
-            // Off a Mac, the system's own title bar for now: GPUI leaves the minimize,
-            // maximize and close buttons to the app when it is transparent.
-            appears_transparent: cfg!(target_os = "macos"),
+            // Older Windows uses GPUI's caption hit tests with our own colour.
+            appears_transparent: cfg!(target_os = "macos") || crate::csd::client_caption(),
             traffic_light_position: Some(gpui::point(px(traffic_lights), px(traffic_lights))),
         }),
         // Linux: the window's class, which the dock matches to Maille's desktop file.
