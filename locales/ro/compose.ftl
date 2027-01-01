@@ -236,3 +236,8 @@ scam-reply-warned = E-mailul la care răspundeți poate fi o înșelătorie. Ră
 scam-reply-instead = Răspunde în schimb la { $address }
 
 compose-unmarked = No label
+compose-marking-title = Choose a classification
+compose-marking-detail = The selected label will appear at the top of this message.
+compose-marking-none = Send without a label
+compose-mail-loading = Preparing email attachment…
+compose-mail-failed = Could not attach the email. Check your connection and drag the message again.

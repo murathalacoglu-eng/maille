@@ -157,6 +157,8 @@ pub(crate) mod image_menu;
 #[path = "keyboard_menus.rs"]
 pub(crate) mod keyboard_menus;
 // Conversations dragged from the list onto the sidebar.
+#[path = "attach_messages.rs"]
+mod attach_messages;
 #[path = "drag_threads.rs"]
 mod drag_threads;
 
@@ -1768,6 +1770,7 @@ pub struct Maille {
     drag_downloads: HashMap<(String, String), std::sync::Arc<attachments_out::Download>>,
     /// The attachments being dragged, for a drop past the window's edge (`render` hears it).
     dragging_files: Option<attachments_out::DraggedFile>,
+    dragging_mail: Option<drag_threads::DraggedThreads>,
     /// The events of each calendar invitation read this session (`invite.rs`), by message
     /// and attachment id: `None` while it is fetched, or when it could not be.
     invites: HashMap<(String, String), Option<Vec<crate::invite::Event>>>,
@@ -2979,6 +2982,7 @@ impl Maille {
             attachment_files: HashMap::new(),
             drag_downloads: HashMap::new(),
             dragging_files: None,
+            dragging_mail: None,
             invites: HashMap::new(),
             save_to: crate::saving::load(),
             notice_window: None,
@@ -6605,6 +6609,18 @@ impl Render for Maille {
                     this.drop_dragged_files(dragged, window, cx)
                 }),
             )
+            .on_drop(
+                cx.listener(|this, dragged: &drag_threads::DraggedThreads, window, cx| {
+                    this.dragging_mail = None;
+                    this.drop_mail_in_window(dragged, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    this.dragging_mail = None;
+                }),
+            )
             // Dragged past the window's edge, its card goes rather than stay at the edge.
             .on_drag_move(
                 |e: &gpui::DragMoveEvent<attachments_out::DraggedFile>, window, cx| {
@@ -6620,6 +6636,11 @@ impl Render for Maille {
             .on_mouse_up_out(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
+                    if let Some(dragged) = this.dragging_mail.take()
+                        && cx.has_active_drag()
+                    {
+                        this.drop_mail_in_window(&dragged, window, cx);
+                    }
                     if let Some(dragged) = this.dragging_files.take()
                         && cx.has_active_drag()
                     {
@@ -6794,6 +6815,10 @@ impl Maille {
             self.follow_modal(window, cx);
         }
         if !composing_elsewhere && let Some(focus) = self.pending_focus.take() {
+            // The inline composer needs the same return path as a detached draft.
+            if focus == self.ask_focus {
+                self.ask_return = window.focused(cx).filter(|old| *old != self.ask_focus);
+            }
             self.apply_focus(&focus, window, cx);
         }
         // The keyboard never stays with nothing: an email clicked has it, and when another

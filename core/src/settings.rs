@@ -156,6 +156,7 @@ pub struct Settings {
     /// Zero disables visible markings. Values 1 through 5 are the default level.
     pub classification: u8,
     pub classification_org: String,
+    pub classification_labels: [String; 5],
     pub classification_inherit: bool,
     /// Replies and forwards include the original message (folded behind •••).
     pub quote_replies: bool,
@@ -1583,6 +1584,7 @@ impl Default for Settings {
             undo_send: 6,
             classification: 0,
             classification_org: String::new(),
+            classification_labels: Default::default(),
             classification_inherit: true,
             quote_replies: true,
             done_after_answer: false,

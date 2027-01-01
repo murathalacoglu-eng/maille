@@ -593,6 +593,7 @@ preferences! {
     secure_dns: bool,
     classification: u8,
     classification_org: String,
+    classification_labels: [String; 5],
     classification_inherit: bool,
 }
 
@@ -603,6 +604,13 @@ impl Preferences {
         settings.check_every = settings.check_every.clamp(10, 3600);
         settings.undo_send = settings.undo_send.min(30);
         settings.classification = settings.classification.min(5);
+        for label in &mut settings.classification_labels {
+            *label = label
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect();
+        }
         settings.classification_org = settings
             .classification_org
             .chars()

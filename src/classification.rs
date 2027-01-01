@@ -10,46 +10,97 @@ pub const LABELS: [&str; 5] = [
 const TEXT: (&str, &str) = ("[CLASSIFICATION-START]", "[CLASSIFICATION-END]");
 const HTML: (&str, &str) = ("<!--CLASSIFICATION-START-->", "<!--CLASSIFICATION-END-->");
 
-/// Only a complete marking line counts. Words in a sentence, a URL or CSS cannot set it.
-pub fn detect(text: &str) -> Option<u8> {
-    text.lines().find_map(|line| {
-        let line = line.trim_start_matches(['>', ' ', '\t']).trim();
-        if line.len() > 512 {
+/// An empty override uses the Outlook description. Never include line breaks in a banner.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Labels(pub [String; 5]);
+
+impl Labels {
+    pub fn new(values: &[String; 5]) -> Self {
+        Self(std::array::from_fn(|i| {
+            values[i]
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect()
+        }))
+    }
+
+    pub fn get(&self, index: usize) -> &str {
+        if self.0[index].is_empty() {
+            LABELS[index]
+        } else {
+            &self.0[index]
+        }
+    }
+
+    /// Only a complete marking line counts. Do not turn prose into an automatic decision.
+    pub fn detect(&self, text: &str) -> Option<u8> {
+        fn fold(s: &str) -> String {
+            s.replace(['İ', 'ı'], "I")
+                .to_uppercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        text.lines().find_map(|line| {
+            let line = line.trim_start_matches(['>', ' ', '\t']).trim();
+            if line.is_empty() || line.len() > 1024 {
+                return None;
+            }
+            let upper = fold(line);
+            let mut candidate = upper.as_str();
+            loop {
+                let fixed = match candidate {
+                    "TASNIF DIŞI"
+                    | "UNCLASSIFIED"
+                    | "NOT CLASSIFIED"
+                    | "TASNIF DIŞI / UNCLASSIFIED" => Some(1),
+                    "HIZMETE ÖZEL"
+                    | "RESTRICTED / OFFICIAL USE"
+                    | "HIZMETE ÖZEL / RESTRICTED / OFFICIAL USE" => Some(2),
+                    "ÖZEL / CONFIDENTIAL" | "CONFIDENTIAL" | "ÖZEL" => Some(3),
+                    "GIZLI / SECRET" | "SECRET" | "GIZLI" => Some(4),
+                    "ÇOK GIZLI" | "TOP SECRET" | "ÇOK GIZLI / TOP SECRET" => Some(5),
+                    _ => None,
+                };
+                if fixed.is_some() {
+                    return fixed;
+                }
+                let mut matched = None;
+                for (i, custom) in self.0.iter().enumerate() {
+                    if !custom.is_empty() && candidate == fold(custom) {
+                        if matched.is_some() {
+                            return None;
+                        }
+                        matched = Some(i as u8 + 1);
+                    }
+                }
+                if matched.is_some() {
+                    return matched;
+                }
+                candidate = candidate.split_once(" - ")?.1;
+            }
+        })
+    }
+
+    pub fn caption(&self, organization: &str, level: u8) -> Option<String> {
+        if !(1..=5).contains(&level) {
             return None;
         }
-        let upper = line.replace(['İ', 'ı'], "I").to_uppercase();
-        let label = upper
-            .rsplit_once(" - ")
-            .map_or(upper.as_str(), |(_, tail)| tail)
-            .trim();
-        match label {
-            "TASNIF DIŞI" | "UNCLASSIFIED" | "NOT CLASSIFIED" | "TASNIF DIŞI / UNCLASSIFIED" => {
-                Some(1)
-            }
-            "HIZMETE ÖZEL"
-            | "RESTRICTED / OFFICIAL USE"
-            | "HIZMETE ÖZEL / RESTRICTED / OFFICIAL USE" => Some(2),
-            "ÖZEL / CONFIDENTIAL" | "CONFIDENTIAL" => Some(3),
-            "GIZLI / SECRET" | "SECRET" => Some(4),
-            "ÇOK GIZLI" | "TOP SECRET" | "ÇOK GIZLI / TOP SECRET" => Some(5),
-            _ => None,
-        }
-    })
-}
-
-pub fn caption(organization: &str, level: u8) -> Option<String> {
-    let label = LABELS.get(usize::from(level.checked_sub(1)?))?;
-    let name: String = organization
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(60)
-        .collect();
-    let name = name.trim();
-    Some(if name.is_empty() {
-        label.to_string()
-    } else {
-        format!("{name} - {label}")
-    })
+        let label = self.get(level as usize - 1);
+        let name: String = organization
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(60)
+            .collect();
+        let name = name.trim();
+        Some(if name.is_empty() {
+            label.to_owned()
+        } else {
+            format!("{name} - {label}")
+        })
+    }
 }
 
 pub fn color(level: u8) -> u32 {
@@ -57,11 +108,11 @@ pub fn color(level: u8) -> u32 {
 }
 
 /// Never remove a quoted message's banner or arbitrary text between forged markers.
-fn take_header(value: &mut String, html: bool) -> Option<u8> {
+fn take_header(labels: &Labels, value: &mut String, html: bool) -> Option<u8> {
     let (start, end) = if html { HTML } else { TEXT };
     let rest = value.trim_start().strip_prefix(start)?;
     let (block, message) = rest.split_once(end)?;
-    if block.len() > 1024 {
+    if block.len() > 4096 {
         return None;
     }
     let line = if html {
@@ -77,7 +128,16 @@ fn take_header(value: &mut String, html: bool) -> Option<u8> {
     if line.contains(['\r', '\n']) {
         return None;
     }
-    let level = detect(line)?;
+    let level = if html {
+        let decoded = line
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&");
+        labels.detect(&decoded)?
+    } else {
+        labels.detect(line)?
+    };
     let message = if html {
         message
     } else {
@@ -90,14 +150,22 @@ fn take_header(value: &mut String, html: bool) -> Option<u8> {
     Some(level)
 }
 
-pub fn restore(body: &mut String, html: &mut Option<String>) -> Option<u8> {
-    let text = take_header(body, false);
-    html.as_mut().and_then(|h| take_header(h, true)).or(text)
+pub fn restore(labels: &Labels, body: &mut String, html: &mut Option<String>) -> Option<u8> {
+    let text = take_header(labels, body, false);
+    html.as_mut()
+        .and_then(|h| take_header(labels, h, true))
+        .or(text)
 }
 
-pub fn apply(body: &mut String, html: &mut Option<String>, organization: &str, level: u8) {
-    restore(body, html);
-    let Some(line) = caption(organization, level) else {
+pub fn apply(
+    labels: &Labels,
+    body: &mut String,
+    html: &mut Option<String>,
+    organization: &str,
+    level: u8,
+) {
+    restore(labels, body, html);
+    let Some(line) = labels.caption(organization, level) else {
         return;
     };
     body.insert_str(0, &format!("{}\r\n{line}\r\n{}\r\n\r\n", TEXT.0, TEXT.1));
@@ -122,18 +190,21 @@ mod tests {
         for level in 1..=5 {
             let mut body = "  A\nB".to_string();
             let mut html = Some("<p>A</p>".to_string());
-            apply(&mut body, &mut html, "R&D <A>", level);
-            assert_eq!(detect(&body), Some(level));
+            apply(&Labels::default(), &mut body, &mut html, "R&D <A>", level);
+            assert_eq!(Labels::default().detect(&body), Some(level));
             assert!(html.as_ref().unwrap().contains("R&amp;D &lt;A&gt;"));
             assert!(html.as_ref().unwrap().contains(if level >= 4 {
                 "#C00000"
             } else {
                 "#1F3A5F"
             }));
-            apply(&mut body, &mut html, "", level);
+            apply(&Labels::default(), &mut body, &mut html, "", level);
             assert_eq!(body.matches(TEXT.0).count(), 1);
             assert_eq!(html.as_ref().unwrap().matches(HTML.0).count(), 1);
-            assert_eq!(restore(&mut body, &mut html), Some(level));
+            assert_eq!(
+                restore(&Labels::default(), &mut body, &mut html),
+                Some(level)
+            );
             assert_eq!(body, "  A\nB");
             assert_eq!(html.unwrap(), "<p>A</p>");
         }
@@ -141,23 +212,50 @@ mod tests {
     #[test]
     fn accepts_outlook_markings_and_ignores_prose() {
         assert_eq!(
-            detect("A - çok gizli / top secret\nGİZLİ / SECRET"),
+            Labels::default().detect("A - çok gizli / top secret\nGİZLİ / SECRET"),
             Some(5)
         );
-        assert_eq!(detect("> A - NOT CLASSIFIED"), Some(1));
-        assert_eq!(detect("Bu çok gizli bir not."), None);
-        assert_eq!(detect("https://example.com/secret"), None);
-        assert_eq!(detect("A - HİZMETE ÖZEL"), Some(2));
+        assert_eq!(Labels::default().detect("> A - NOT CLASSIFIED"), Some(1));
+        assert_eq!(Labels::default().detect("Bu çok gizli bir not."), None);
+        assert_eq!(Labels::default().detect("https://example.com/secret"), None);
+        assert_eq!(Labels::default().detect("A - HİZMETE ÖZEL"), Some(2));
     }
     #[test]
     fn removal_keeps_the_quoted_original_and_malformed_blocks() {
         let original = "Hello\n> [CLASSIFICATION-START]\n> TOP SECRET\n> [CLASSIFICATION-END]";
         let mut body = original.to_string();
-        apply(&mut body, &mut None, "Example", 4);
-        apply(&mut body, &mut None, "", 0);
+        apply(&Labels::default(), &mut body, &mut None, "Example", 4);
+        apply(&Labels::default(), &mut body, &mut None, "", 0);
         assert_eq!(body, original);
         let mut incomplete = format!("{}\nSECRET\ncontent", TEXT.0);
-        assert_eq!(restore(&mut incomplete, &mut None), None);
+        assert_eq!(
+            restore(&Labels::default(), &mut incomplete, &mut None),
+            None
+        );
         assert!(incomplete.ends_with("content"));
+    }
+
+    #[test]
+    fn custom_labels_roundtrip_and_keep_outlook_aliases() {
+        let mut values: [String; 5] = Default::default();
+        values[1] = "  Ar-Ge - A&B <dahili>  ".into();
+        let labels = Labels::new(&values);
+        let mut body = "Merhaba".to_owned();
+        let mut html = Some("<p>Merhaba</p>".to_owned());
+        apply(&labels, &mut body, &mut html, "Şirket", 2);
+        assert!(html.as_ref().unwrap().contains("A&amp;B &lt;dahili&gt;"));
+        assert_eq!(labels.detect(&body), Some(2));
+        assert_eq!(
+            labels.detect("> ALDEN - HİZMETE ÖZEL / RESTRICTED / OFFICIAL USE"),
+            Some(2)
+        );
+        assert_eq!(
+            labels.detect("> ALDEN - TASNİF DIŞI / UNCLASSIFIED\n> GİZLİ / SECRET"),
+            Some(1)
+        );
+        assert_eq!(restore(&labels, &mut body, &mut html), Some(2));
+        assert_eq!(body, "Merhaba");
+        assert_eq!(html.as_deref(), Some("<p>Merhaba</p>"));
+        assert_eq!(labels.caption("", 0), None);
     }
 }

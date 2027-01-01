@@ -1670,7 +1670,14 @@ impl Maille {
                     .then(|| self.dragged_threads_with(i, t.dark, picked_threads))
                     .flatten(),
                 |d, dragged| {
-                    d.on_drag(dragged, |dragged, grab, window, cx| {
+                    let owner = cx.entity().downgrade();
+                    d.on_drag(dragged, move |dragged, grab, window, cx| {
+                        owner
+                            .update(cx, |this, _| {
+                                this.dragging_files = None;
+                                this.dragging_mail = Some(dragged.clone());
+                            })
+                            .ok();
                         crate::glide::start(dragged, grab, window, cx)
                     })
                 },

@@ -1060,7 +1060,9 @@ settings-templates-deleted = “{ $name }” silindi
 settings-templates-undo = Geri al
 
 settings-classification = Gizlilik derecesi
-settings-classification-detail = Yeni iletiler için varsayılan etiket. Yazarken değiştirilebilir. Etiket iletiyi şifrelemez.
+settings-classification-detail = Gönderirken gizlilik derecesini sor. Etiket iletiyi şifrelemez.
 settings-classification-org = Kurum adı
 settings-classification-placeholder = İsteğe bağlı
 settings-classification-inherit = Yanıtlarda ve iletmede mevcut etiketi kullan
+settings-marking-labels = Derece açıklamaları
+settings-marking-help = İletinin başında görünecek metinler. Bir alanı boş bırakırsanız özgün açıklama kullanılır. En fazla 120 karakter.

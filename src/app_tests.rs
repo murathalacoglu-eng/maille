@@ -6544,7 +6544,7 @@ fn the_welcome_and_add_account_fit_a_narrow_tile() {
         cx.simulate_resize(gpui::size(crate::ui::to_screen(width), px(800.)));
         frames(cx, 3);
         let pane = cx.debug_bounds("status-welcome").expect("the welcome");
-        // Google and Another address (Microsoft only with its client id).
+        // All three choices stay visible before OAuth is configured.
         let mut cards = 0;
         for n in 0..3 {
             let what: &'static str = Box::leak(format!("account-choice-{n}").into_boxed_str());
@@ -6557,7 +6557,7 @@ fn the_welcome_and_add_account_fit_a_narrow_tile() {
                 "{width}: {card:?} in {pane:?}"
             );
         }
-        assert!(cards >= 2, "{width}: the cards are shown");
+        assert_eq!(cards, 3, "{width}: the cards are shown");
     }
     // Another address's form, as a sheet over the narrowest window: inside it.
     maille.update(cx, |n, cx| n.open_account_sheet_for_address(cx));

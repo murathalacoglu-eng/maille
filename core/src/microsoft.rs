@@ -101,10 +101,25 @@ impl Config {
         self.client_id == Self::PLACEHOLDER
     }
 
-    /// Reads the app's client id from `MAILLE_MICROSOFT_CLIENT_ID` (the environment, then
-    /// `~/.config/maille/oauth.env`). `None` when it is not there or not a GUID.
+    /// Use an existing deployment setting, otherwise the ID pasted in Add account.
     pub fn load() -> Option<Self> {
-        Self::new(&oauth_setting("MAILLE_MICROSOFT_CLIENT_ID")?)
+        oauth_setting("MAILLE_MICROSOFT_CLIENT_ID")
+            .and_then(|id| Self::new(&id))
+            .filter(|client| !client.is_placeholder())
+            .or_else(|| {
+                let file = crate::gmail::oauth_dir()?.join("microsoft-client-id.txt");
+                Self::new(&std::fs::read_to_string(file).ok()?)
+                    .filter(|client| !client.is_placeholder())
+            })
+    }
+
+    /// A public desktop application needs only its Entra application (client) ID.
+    pub fn install_desktop(id: &str) -> std::io::Result<Self> {
+        let client = Self::new(id)
+            .filter(|client| !client.is_placeholder())
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        crate::gmail::save_client("microsoft-client-id.txt", client.client_id.as_bytes())?;
+        Ok(client)
     }
 
     pub fn new(client_id: &str) -> Option<Self> {

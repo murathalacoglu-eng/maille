@@ -328,6 +328,10 @@ impl Maille {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dragging_mail = None;
+        if self.drop_mail_in_window(dragged, window, cx) {
+            return;
+        }
         if self.in_scheduled() || (self.in_drafts() && !takes_drafts(onto)) {
             return;
         }

@@ -875,9 +875,8 @@ fn a_double_click_in_the_conversation_does_not_answer_the_sheet() {
         let mut heard = ask(&maille, cx, &server, draft, delete, soon());
         super::a11y_tests::redraw(cx);
         let yes = if delete { "Delete" } else { "Send" };
-        let sheet = A11yTree::of(cx).by_element_id("confirm-yes");
-        let sheet = sheet.unwrap_or_else(|| panic!("no {yes}"));
-        assert_eq!(sheet.label(), Some(yes));
+        // GPUI only exposes element IDs in debug builds.
+        let sheet = A11yTree::of(cx).expect("Button", yes);
         press(cx, &sheet);
         cx.run_until_parked();
         assert_eq!(heard.answer.try_recv(), Ok(None));

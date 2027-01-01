@@ -139,9 +139,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads the OAuth client from the environment, falling back to
-    /// `~/.config/maille/oauth.env`. Returns `None` when it is not configured. This is the
-    /// desktop client, which has a secret.
+    /// Environment, local Desktop JSON, oauth.env, then the bundled client.
     pub fn load() -> Option<Self> {
         // Treat each source as one pair. Never combine a local ID with a bundled secret.
         if let (Ok(id), Ok(secret)) = (
@@ -189,10 +187,26 @@ impl Config {
             serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
         let client = data.get("installed")?;
         let id = client.get("client_id")?.as_str()?.trim();
-        if !id.ends_with(".apps.googleusercontent.com") {
+        let prefix = id.strip_suffix(".apps.googleusercontent.com")?;
+        if prefix.is_empty()
+            || !prefix
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
             return None;
         }
         Self::desktop(id, client.get("client_secret")?.as_str()?)
+    }
+
+    /// Import a Google Cloud Desktop client. Never persist URLs or other JSON fields.
+    pub fn install_desktop(json: &str) -> std::io::Result<Self> {
+        let client = Self::desktop_json(json).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let pair = serde_json::json!({"installed": {
+            "client_id": &client.client_id,
+            "client_secret": &client.client_secret
+        }});
+        save_client("google-oauth.json", pair.to_string().as_bytes())?;
+        Ok(client)
     }
 
     /// The client the app was given: an iOS client passes no secret. `None` when the id is
@@ -239,8 +253,32 @@ impl Config {
     }
 }
 
-fn oauth_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn oauth_dir() -> Option<std::path::PathBuf> {
     std::env::home_dir().map(|home| home.join(".config/maille"))
+}
+
+pub(crate) fn save_client(name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = oauth_dir().ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::create_dir_all(&dir)?;
+    write_new_client(&dir.join(name), bytes)
+}
+
+fn write_new_client(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -254,7 +292,18 @@ mod maille_oauth_tests {
         assert!(!config.push);
         assert!(Config::desktop_json(&json.replace("installed", "web")).is_none());
         assert!(Config::desktop_json(&json.replace("mock", " ")).is_none());
+        assert!(Config::desktop_json(&json.replace("test.apps", "bad/id.apps")).is_none());
         assert!(Config::desktop_json("{}").is_none());
+    }
+
+    #[test]
+    fn importing_cannot_overwrite_an_existing_client() {
+        let path = std::env::temp_dir().join(format!("maille-client-{}-test", std::process::id()));
+        super::write_new_client(&path, b"first").unwrap();
+        let error = super::write_new_client(&path, b"second").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        std::fs::remove_file(path).unwrap();
     }
 }
 

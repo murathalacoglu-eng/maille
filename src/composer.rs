@@ -4,6 +4,10 @@
 
 use super::*;
 
+#[path = "compose_marking.rs"]
+mod compose_marking;
+use compose_marking::MarkingQuestion;
+
 /// A point or a size, in window points.
 type Xy = (f32, f32);
 
@@ -122,10 +126,12 @@ pub(super) struct Composer {
     /// Send (`None`) or Send later (at that time) found an attachment mentioned and none
     /// attached: the word it found, shown in the reminder above the buttons.
     pub(super) forgot: Option<(String, Option<i64>)>,
-    // None disables the control, Some(0) is an explicit unmarked message.
+    // None means no decision yet. Some(0) is an explicit unmarked message.
     marking: Option<u8>,
     marking_org: String,
-    marking_open: bool,
+    marking_labels: crate::classification::Labels,
+    marking_question: Option<MarkingQuestion>,
+    pub(super) attaching_messages: usize,
     /// Send anyway was chosen in that reminder: the next send doesn't ask again.
     pub(super) attach_checked: bool,
     /// A reply whose message asks for replies somewhere new (`scam::replies_elsewhere`):
@@ -893,7 +899,13 @@ impl Composer {
                 || !self.kept.is_empty()
                 || crate::paste_media::has_inline_images(&self.html))
         {
-            crate::classification::apply(&mut body, &mut html, &self.marking_org, level);
+            crate::classification::apply(
+                &self.marking_labels,
+                &mut body,
+                &mut html,
+                &self.marking_org,
+                level,
+            );
         }
         mail::Outgoing {
             to: self.recipients(Field::To, cx),
@@ -1547,19 +1559,13 @@ impl Maille {
             load: None,
             format: [false; 8],
             forgot: None,
-            marking: (1..=5).contains(&self.settings.classification).then(|| {
-                let inherited = source
-                    .as_ref()
-                    .filter(|_| self.settings.classification_inherit)
-                    .and_then(|s| {
-                        s.body
-                            .iter()
-                            .find_map(|b| crate::classification::detect(&b.text))
-                    });
-                inherited.unwrap_or(self.settings.classification)
-            }),
+            marking: None,
             marking_org: self.settings.classification_org.clone(),
-            marking_open: false,
+            marking_labels: crate::classification::Labels::new(
+                &self.settings.classification_labels,
+            ),
+            marking_question: None,
+            attaching_messages: 0,
             attach_checked: false,
             reply_note: None,
             reply_warned: false,
@@ -1667,6 +1673,9 @@ impl Maille {
                     .unwrap_or_else(|| self.account_id.clone());
                 (account, thread)
             });
+            if self.settings.classification > 0 && self.settings.classification_inherit {
+                composer.marking = self.inherit_marking(&source, &composer.marking_labels);
+            }
             self.fill_answer(&mut composer, kind, &source, cx);
             if matches!(kind, ComposeKind::Reply | ComposeKind::ReplyAll) {
                 composer.from = self.reply_from(&source);
@@ -4037,14 +4046,15 @@ impl Maille {
         // Always Bcc's included or taken out.
         composer.keep_draft = true;
         let mut draft = draft;
-        if composer.marking.is_some() {
-            let previous = crate::classification::restore(&mut draft.body, &mut draft.html);
+        if self.settings.classification > 0 {
+            let labels = &composer.marking_labels;
+            let previous = crate::classification::restore(labels, &mut draft.body, &mut draft.html);
             let inherited = draft
                 .quoted
                 .as_deref()
                 .filter(|_| self.settings.classification_inherit)
-                .and_then(crate::classification::detect);
-            composer.marking = previous.or(inherited).or(composer.marking);
+                .and_then(|text| labels.detect(text));
+            composer.marking = previous.or(inherited);
         }
         let added = std::mem::take(&mut composer.always_bcc);
         composer.chips[2].retain(|c| !added.iter().any(|a| a.eq_ignore_ascii_case(c)));
@@ -4851,6 +4861,10 @@ impl Maille {
         let Some(composer) = &self.compose else {
             return;
         };
+        if composer.marking_question.is_some() {
+            self.cancel_marking(cx);
+            return;
+        }
         if self.compose_ask {
             // Hiding the editor (a native view with the keyboard) for the question makes
             // macOS send a cancel (Esc) straight after the click that asked: not an answer.
@@ -4904,6 +4918,15 @@ impl Maille {
 
     fn may_close_here(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> bool {
         let here = self.compose.is_some() && self.compose_host == Some(window);
+        if here
+            && self
+                .compose
+                .as_ref()
+                .is_some_and(|c| c.marking_question.is_some())
+        {
+            self.cancel_marking(cx);
+            return false;
+        }
         if here && self.compose.as_ref().is_some_and(|c| c.keep_draft) {
             // Kept as a draft already: saved as the window closes, no question.
             self.close_compose(cx);
@@ -6833,6 +6856,7 @@ impl Maille {
         // A screen reader listens: what only it needs is built.
         let listening = composer.listening;
         let docked = self.compose_docked();
+        let drop_serial = composer.serial;
         let (width, height) = composer.size;
         let height = if docked {
             dock_height(height, viewport.1)
@@ -7717,6 +7741,14 @@ impl Maille {
                 this.attach_files(paths.paths().to_vec(), cx)
             }))
             .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.border_color(accent))
+            .on_drop(cx.listener(move |this, dragged: &super::drag_threads::DraggedThreads, _, cx| {
+                // During a cross-window drag keyboard focus may still be on the list.
+                this.dragging_mail = None;
+                this.attach_messages(dragged, drop_serial, cx);
+            }))
+            .drag_over::<super::drag_threads::DraggedThreads>(move |style, _, _, _| {
+                style.border_2().border_color(accent)
+            })
             // An attachment dragged from a message or from Files is attached too.
             .on_drop(cx.listener(
                 |this, dragged: &super::attachments_out::DraggedFile, window, cx| {
@@ -9056,40 +9088,17 @@ impl Maille {
                         ),
                 )
             })
-            .when_some(composer.marking, |d, level| {
-                let title: SharedString = crate::classification::caption(&composer.marking_org, level)
-                    .map(Into::into).unwrap_or_else(|| t!("compose-unmarked"));
-                let color = if level == 0 { t.text2 } else if t.dark {
+            .when(composer.attaching_messages > 0, |d| {
+                d.child(div().px(dp(side)).py(dp(5.)).text_color(t.text2)
+                    .child(t!("compose-mail-loading")))
+            })
+            .when_some(composer.marking.filter(|&level| level > 0), |d, level| {
+                let title = composer.marking_labels.caption(&composer.marking_org, level).unwrap_or_default();
+                let color = if t.dark {
                     if level >= 4 { t.error } else { t.sky }
                 } else { crate::theme::c(crate::classification::color(level), 1.) };
                 d.child(div().flex_none().px(dp(side)).py(dp(5.)).border_t_1().border_color(t.border)
-                    .child(div().id("compose-classification").flex().items_center().gap(dp(8.))
-                        .cursor_pointer().text_size(dp(12.)).text_color(color)
-                        .a11y_button(title.clone())
-                        .child(div().flex_1().min_w(dp(0.)).truncate().child(title))
-                        .child(if composer.marking_open { "▴" } else { "▾" })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(c) = &mut this.compose { c.marking_open = !c.marking_open; }
-                            cx.notify();
-                        })))
-                    .when(composer.marking_open, |panel| panel.child(
-                        div().flex().flex_wrap().gap(dp(4.)).pt(dp(5.)).children((0u8..=5).map(|i| {
-                            let name: SharedString = if i == 0 { t!("compose-unmarked") } else {
-                                crate::classification::LABELS[i as usize - 1].split(" / ").next().unwrap().into()
-                            };
-                            div().id(("marking-level",i as usize)).cursor_pointer()
-                                .px(dp(7.)).py(dp(4.)).rounded(dp(4.)).text_size(dp(11.)).text_color(t.text)
-                                .bg(if i == level { t.selected } else { t.hover }).a11y_button(name.clone()).child(name)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(c) = &mut this.compose {
-                                        c.marking = Some(i);
-                                        c.marking_open = false;
-                                    }
-                                    this.composer_changed(cx);
-                                    cx.notify();
-                                }))
-                        }))
-                    )))
+                    .text_size(dp(12.)).text_color(color).truncate().child(title))
             })
             .child(
                 div()
@@ -9352,8 +9361,11 @@ impl Maille {
                     )
                 }))
             })
+            .when_some(composer.marking_question, |d, question| {
+                d.child(self.marking_dialog(composer, question, t, cx))
+            })
             // "Save this draft?" over the composer.
-            .when(self.compose_ask, |d| {
+            .when(self.compose_ask && composer.marking_question.is_none(), |d| {
                 d.child(
                     div()
                         .id("compose-ask")
@@ -10829,6 +10841,93 @@ mod window_tests {
         let notice = maille.read_with(cx, |n, _| n.notice.clone());
         let why = t!("sending-forwarded-gone", subject = "Lunch").to_string();
         assert_eq!(notice, Some(t!("sending-why-in-drafts", why = why)));
+    }
+
+    #[test]
+    fn marking_question_cancel_then_confirm_sends_once() {
+        let fake = Fake::new("me@example.com");
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in(&mut app, fake.clone());
+        maille.update(cx, |n, _| {
+            n.settings.classification = 1;
+            n.settings.classification_org = "Test".into();
+            n.settings.classification_labels[3] = "Gizli & Özel".into();
+        });
+        write_new(cx, "mira@example.com", "Lunch", "Tomorrow");
+        cx.simulate_keystrokes("secondary-enter");
+        assert!(asking(&maille, cx));
+        assert!(sent(&fake).is_empty());
+        cx.simulate_keystrokes("escape");
+        assert!(!asking(&maille, cx));
+        assert!(open(&maille, cx));
+        assert!(sent(&fake).is_empty());
+        cx.simulate_keystrokes("secondary-enter");
+        assert!(asking(&maille, cx));
+        cx.simulate_keystrokes("4 enter");
+        let undo = undo_time(&maille, cx);
+        wait(cx, undo);
+        let messages = sent(&fake);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].2.matches("Test - Gizli & Özel").count(), 1);
+        assert!(messages[0].2.contains("Tomorrow"));
+    }
+
+    #[test]
+    fn marking_quoted_unclassified_does_not_prompt_again() {
+        let fake = Fake::new("me@example.com");
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in(&mut app, fake.clone());
+        write_new(cx, "mira@example.com", "Lunch", "Tomorrow");
+        maille.update(cx, |n, _| {
+            n.settings.classification = 1;
+            n.settings.classification_inherit = true;
+            n.compose.as_mut().unwrap().quoted =
+                Some("> ALDEN - TASNİF DIŞI / UNCLASSIFIED\n> Old message".into());
+        });
+        cx.simulate_keystrokes("secondary-enter");
+        assert!(!asking(&maille, cx));
+        let undo = undo_time(&maille, cx);
+        wait(cx, undo);
+        let messages = sent(&fake);
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].2.starts_with("[CLASSIFICATION-START]"));
+    }
+
+    #[test]
+    fn dropped_mail_is_an_eml_in_the_existing_draft() {
+        let fake = Fake::new("me@example.com");
+        fake.add_message("t1", "m1", &["INBOX"], 1_000);
+        let bytes = b"Subject: Original\r\n\r\nOriginal content\r\n".to_vec();
+        fake.originals
+            .lock()
+            .unwrap()
+            .insert("m1".into(), bytes.clone());
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in(&mut app, fake.clone());
+        write_new(cx, "mira@example.com", "Lunch", "Tomorrow");
+        maille.update(cx, |n, cx| {
+            let drag = n.dragged_threads(0, false).unwrap();
+            let serial = n.compose.as_ref().unwrap().serial;
+            n.attach_messages(&drag, serial, cx);
+            n.send_mail(cx);
+            assert!(n.compose.is_some(), "send must wait for the attachment");
+        });
+        cx.run_until_parked();
+        maille.read_with(cx, |n, _| {
+            let c = n.compose.as_ref().unwrap();
+            assert_eq!(c.attaching_messages, 0);
+            assert_eq!(c.files.len(), 1);
+            assert_eq!(c.files[0].bytes, bytes);
+            assert_eq!(c.files[0].mime, "message/rfc822");
+            assert!(c.files[0].name.ends_with(".eml"));
+        });
+        cx.simulate_keystrokes("secondary-enter");
+        let undo = undo_time(&maille, cx);
+        wait(cx, undo);
+        let emails = fake.sent.lock().unwrap();
+        assert_eq!(emails.len(), 1);
+        assert_eq!(emails[0].subject, "Lunch");
+        assert_eq!(emails[0].files[0].bytes, bytes);
     }
 
     #[test]

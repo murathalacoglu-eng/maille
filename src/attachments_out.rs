@@ -309,6 +309,7 @@ impl Maille {
                     .collect();
                 run_in_turn(jobs, cx);
                 dragged.taken.replace(taken);
+                this.dragging_mail = None;
                 this.dragging_files = Some(dragged.clone());
             })
             .ok();
@@ -377,7 +378,7 @@ impl Maille {
 
     /// The draft in a window of its own (or a reply in a message window) whose window
     /// covers the point `at` on the screen, with where that window is.
-    fn composer_at(
+    pub(super) fn composer_at(
         &self,
         at: gpui::Point<gpui::Pixels>,
         cx: &mut App,

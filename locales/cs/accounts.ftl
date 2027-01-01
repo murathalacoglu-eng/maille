@@ -209,3 +209,17 @@ accounts-incoming-security-a11y = Zabezpečení, Příchozí (IMAP)
 accounts-outgoing-security-a11y = Zabezpečení, Odchozí (SMTP)
 accounts-outgoing-user-name-a11y = Uživatelské jméno, Odchozí (SMTP)
 accounts-outgoing-password-a11y = Heslo, Odchozí (SMTP)
+
+accounts-setup-google = Gmail and Google Workspace. Set up OAuth to sign in with Google.
+accounts-setup-microsoft = Outlook, Hotmail and Microsoft 365. Set up Microsoft OAuth.
+accounts-google-import = Select Google JSON
+accounts-google-import-detail = Select your trusted Desktop app client file. Maille saves it locally and opens Google sign-in.
+accounts-ms-paste = Paste client ID
+accounts-ms-paste-detail = Copy your Entra Application (client) ID first. Maille saves it locally and opens Microsoft sign-in.
+accounts-google-portal = Enable Gmail API, create a Desktop app OAuth client and download its JSON file.
+accounts-ms-portal = Register a mobile and desktop application with redirect URI http://localhost. No secret is needed.
+accounts-setup-back = Return to providers. For IMAP or an app password choose Another address.
+accounts-google-invalid = Select a valid Google Desktop app OAuth JSON file.
+accounts-ms-invalid = Copy the Application (client) ID from Microsoft Entra and try again.
+accounts-client-exists = A local OAuth client already exists. Check your configuration and restart Maille.
+accounts-setup-failed = Cannot read or save OAuth settings. Check file permissions.

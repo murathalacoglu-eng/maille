@@ -29,6 +29,8 @@ mod convert;
 mod foreign;
 #[path = "add_account/jmap_url.rs"]
 mod jmap_url;
+#[path = "add_account/oauth.rs"]
+mod oauth;
 pub(super) use convert::{finish_interrupted_switch, upgrade_domain};
 use jmap_url::{FASTMAIL_SESSION, JmapUrlError, normalize_jmap_url};
 
@@ -79,10 +81,10 @@ pub(super) struct AccountSheet {
     /// The first step, for a new account: Google, Microsoft or another address, as cards.
     /// Another address shows the form, with Back.
     choosing: bool,
+    oauth_setup: Option<OAuthSetup>,
     /// The cards' Tab stops (Google, Microsoft, another address).
     choices: [FocusHandle; 3],
-    /// The form is for Gmail with an app password (the Google card, while Google's own
-    /// sign-in is closed to new accounts).
+    /// The explicit Gmail app-password form.
     gmail: bool,
     /// The form is for a JMAP account: an address found to have JMAP, or signing in again to
     /// a JMAP account. Fastmail's takes an API token in the password field; any other
@@ -413,6 +415,7 @@ impl Maille {
             on_welcome: false,
             focus: in_settings.then_some(focus),
             choosing,
+            oauth_setup: None,
             choices,
             gmail: false,
             jmap,
@@ -790,6 +793,9 @@ impl Maille {
         };
         sheet.busy = false;
         match outcome {
+            Checked::Google if self.config.is_none() && sheet.for_account.is_none() => {
+                self.show_oauth_setup(OAuthSetup::Google, cx);
+            }
             Checked::Google => match google_without_password(self.config.is_some()) {
                 Ok(()) => {
                     self.close_account_sheet(cx);
@@ -820,6 +826,9 @@ impl Maille {
             }
             Checked::OAuth("Microsoft") if self.microsoft.is_some() => {
                 self.continue_with_microsoft(cx);
+            }
+            Checked::OAuth("Microsoft") if sheet.for_account.is_none() => {
+                self.show_oauth_setup(OAuthSetup::Microsoft, cx);
             }
             Checked::OAuth(provider) => {
                 sheet.error = Some(t!("accounts-oauth-missing", provider = provider).into());
@@ -1601,7 +1610,11 @@ impl Maille {
             Some(sheet) if sheet.in_settings && sheet.for_account.is_some() => {
                 self.close_account_sheet(cx)
             }
-            Some(sheet) if sheet.in_settings && !sheet.choosing => self.back_to_account_choices(cx),
+            Some(sheet)
+                if sheet.in_settings && (!sheet.choosing || sheet.oauth_setup.is_some()) =>
+            {
+                self.back_to_account_choices(cx)
+            }
             Some(sheet) if sheet.in_settings => self.close_account_sheet(cx),
             _ => {}
         }
@@ -3430,21 +3443,29 @@ fn back_on(settings: &Settings, email: &str, kind: Kind) -> Option<String> {
         .map(|a| a.id.clone())
 }
 
-/// A way to add an account, as the sheet's first step offers it.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum OAuthSetup {
+    Google,
+    Microsoft,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Choice {
     Google,
     Microsoft,
     Other,
+    ImportGoogle,
+    PasteMicrosoft,
+    Portal(OAuthSetup),
+    Back,
 }
 
 impl Choice {
-    /// Its place in `AccountSheet::choices`.
     fn index(self) -> usize {
         match self {
-            Choice::Google => 0,
-            Choice::Microsoft => 1,
-            Choice::Other => 2,
+            Choice::Google | Choice::ImportGoogle | Choice::PasteMicrosoft => 0,
+            Choice::Microsoft | Choice::Portal(_) => 1,
+            Choice::Other | Choice::Back => 2,
         }
     }
 }
@@ -3460,14 +3481,34 @@ actions!(
 );
 
 impl Maille {
-    /// The cards shown, in order: Microsoft only where its sign-in is set up.
-    fn account_choices(&self) -> Vec<Choice> {
-        let mut choices = vec![Choice::Google];
-        if self.microsoft.is_some() {
-            choices.push(Choice::Microsoft);
+    fn account_choices(&self) -> [Choice; 3] {
+        match self
+            .account_sheet
+            .as_ref()
+            .and_then(|sheet| sheet.oauth_setup)
+        {
+            None => [Choice::Google, Choice::Microsoft, Choice::Other],
+            Some(provider) => [
+                match provider {
+                    OAuthSetup::Google => Choice::ImportGoogle,
+                    OAuthSetup::Microsoft => Choice::PasteMicrosoft,
+                },
+                Choice::Portal(provider),
+                Choice::Back,
+            ],
         }
-        choices.push(Choice::Other);
-        choices
+    }
+
+    fn show_oauth_setup(&mut self, provider: OAuthSetup, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.account_sheet else {
+            return;
+        };
+        sheet.choosing = true;
+        sheet.oauth_setup = Some(provider);
+        sheet.error = None;
+        let focus = sheet.choices[0].clone();
+        self.account_sheet_focus(focus);
+        cx.notify();
     }
 
     /// Gives `focus` the keyboard in the window the sheet is shown in.
@@ -3504,21 +3545,16 @@ impl Maille {
                 self.close_account_sheet(cx);
                 self.add_google_account(cx);
             }
-            Choice::Google => {
-                sheet.choosing = false;
-                sheet.gmail = true;
-                sheet.error = None;
-                sheet
-                    .email
-                    .update(cx, |input, cx| input.set_placeholder("you@gmail.com", cx));
-                sheet.password.update(cx, |input, cx| {
-                    input.set_placeholder(&t!("accounts-app-password-hint"), cx)
-                });
-                let email = sheet.email.read(cx).focus_handle(cx);
-                self.account_sheet_focus(email);
-                cx.notify();
-            }
+            Choice::Google => self.show_oauth_setup(OAuthSetup::Google, cx),
+            Choice::Microsoft if self.microsoft.is_none() => self.show_oauth_setup(OAuthSetup::Microsoft, cx),
             Choice::Microsoft => self.continue_with_microsoft(cx),
+            Choice::ImportGoogle => self.import_oauth_client(OAuthSetup::Google, cx),
+            Choice::PasteMicrosoft => self.import_oauth_client(OAuthSetup::Microsoft, cx),
+            Choice::Portal(provider) => cx.open_url(match provider {
+                OAuthSetup::Google => "https://console.cloud.google.com/auth/clients",
+                OAuthSetup::Microsoft => "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+            }),
+            Choice::Back => self.back_to_account_choices(cx),
             Choice::Other => {
                 sheet.choosing = false;
                 sheet.error = None;
@@ -3547,7 +3583,22 @@ impl Maille {
     /// Straight to the Gmail form (Add Gmail, on the first-run screen).
     pub(super) fn open_account_sheet_for_gmail(&mut self, cx: &mut Context<Self>) {
         self.open_account_sheet(None, cx);
-        self.choose_account(Choice::Google, cx);
+        if self.config.is_some() {
+            self.choose_account(Choice::Google, cx);
+        } else if let Some(sheet) = &mut self.account_sheet {
+            sheet.choosing = false;
+            sheet.gmail = true;
+            sheet.error = None;
+            sheet
+                .email
+                .update(cx, |input, cx| input.set_placeholder("you@gmail.com", cx));
+            sheet.password.update(cx, |input, cx| {
+                input.set_placeholder(&t!("accounts-app-password-hint"), cx)
+            });
+            let email = sheet.email.read(cx).focus_handle(cx);
+            self.account_sheet_focus(email);
+            cx.notify();
+        }
     }
 
     /// Open Google in the system browser.
@@ -3571,6 +3622,7 @@ impl Maille {
             return;
         };
         sheet.choosing = true;
+        sheet.oauth_setup = None;
         sheet.error = None;
         for input in [
             &sheet.email,
@@ -3642,7 +3694,7 @@ impl Maille {
                         if self.config.is_some() {
                             t!("accounts-card-google")
                         } else {
-                            t!("accounts-card-google-app-password")
+                            t!("accounts-setup-google")
                         },
                         gpui::img(GOOGLE_LOGO.clone())
                             .size(dp(20.))
@@ -3650,8 +3702,39 @@ impl Maille {
                     ),
                     Choice::Microsoft => (
                         "Microsoft".into(),
-                        t!("accounts-card-microsoft"),
+                        if self.microsoft.is_some() {
+                            t!("accounts-card-microsoft")
+                        } else {
+                            t!("accounts-setup-microsoft")
+                        },
                         microsoft_logo(9.).into_any_element(),
+                    ),
+                    Choice::ImportGoogle => (
+                        t!("accounts-google-import"),
+                        t!("accounts-google-import-detail"),
+                        gpui::img(GOOGLE_LOGO.clone())
+                            .size(dp(20.))
+                            .into_any_element(),
+                    ),
+                    Choice::PasteMicrosoft => (
+                        t!("accounts-ms-paste"),
+                        t!("accounts-ms-paste-detail"),
+                        microsoft_logo(9.).into_any_element(),
+                    ),
+                    Choice::Portal(OAuthSetup::Google) => (
+                        "Google Cloud".into(),
+                        t!("accounts-google-portal"),
+                        icon("external", 18., t.violet).into_any_element(),
+                    ),
+                    Choice::Portal(OAuthSetup::Microsoft) => (
+                        "Microsoft Entra".into(),
+                        t!("accounts-ms-portal"),
+                        icon("external", 18., t.violet).into_any_element(),
+                    ),
+                    Choice::Back => (
+                        t!("accounts-back"),
+                        t!("accounts-setup-back"),
+                        icon("back", 18., t.violet).into_any_element(),
                     ),
                     Choice::Other => (
                         t!("accounts-another-address"),
@@ -5615,24 +5698,17 @@ mod a11y_tests {
     fn the_add_account_sheet_is_a_named_dialog_with_its_providers_as_buttons() {
         let mut app = gpui::TestAppContext::single();
         let (_one, maille, cx) = launched_accessible(&mut app);
-        // Microsoft's card shows only where its sign-in is set up (`account_choices`): not
-        // here yet.
         maille.update(cx, |n, cx| n.open_account_sheet(None, cx));
         redraw(cx);
         let tree = A11yTree::of(cx);
-        tree.expect("Button", "Google");
-        assert!(
-            tree.find("Button", "Microsoft").is_none(),
-            "no Microsoft card without its sign-in: {}",
-            tree.dump()
+        assert_eq!(
+            tree.expect("Button", "Google").description(),
+            Some(t!("accounts-setup-google").as_ref())
         );
-        maille.update(cx, |n, cx| {
-            n.close_account_sheet(cx);
-            n.microsoft = crate::microsoft::Config::new(crate::microsoft::Config::PLACEHOLDER);
-            n.open_account_sheet(None, cx);
-        });
-        redraw(cx);
-        let tree = A11yTree::of(cx);
+        assert_eq!(
+            tree.expect("Button", "Microsoft").description(),
+            Some(t!("accounts-setup-microsoft").as_ref())
+        );
         let title = t!("accounts-add-another-inbox");
         tree.expect("Dialog", &title);
         assert_eq!(tree.expect("Heading", &title).level(), Some(1));

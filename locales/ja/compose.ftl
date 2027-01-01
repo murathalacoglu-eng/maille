@@ -227,3 +227,8 @@ scam-reply-warned = 返信しようとしているメールは詐欺の可能性
 scam-reply-instead = 代わりに { $address } に返信
 
 compose-unmarked = No label
+compose-marking-title = Choose a classification
+compose-marking-detail = The selected label will appear at the top of this message.
+compose-marking-none = Send without a label
+compose-mail-loading = Preparing email attachment…
+compose-mail-failed = Could not attach the email. Check your connection and drag the message again.

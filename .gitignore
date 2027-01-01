@@ -16,8 +16,15 @@ CLAUDE.md
 .cargo/config.toml
 # Maille credentials, local profiles and OAuth downloads
 oauth.env
-google-oauth.json
-client_secret*.json
+*google-oauth*.json
+*oauth*client*.json
+*credentials*.json
+*service-account*.json
+*token*.json
+*.p12
+*.pfx
+microsoft-client-id.txt
+*client_secret*.json
 .env
 .env.*
 /core/target/

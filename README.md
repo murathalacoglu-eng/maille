@@ -6,16 +6,17 @@ Maille, Rust ve GPUI ile yazılmış bir masaüstü e-posta istemcisidir. Window
 
 ## Windows kurulumu
 
-Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.1.93.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
+Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.1.94.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
 
 Kurulum dosyası kaynak kodu arşivine dahil değildir. Yerel derlemede `dist` klasöründe oluşturulur.
 
 ## Kullanım
 
-- **Google hesabı** için [yerel OAuth kurulumunu](docs/google-oauth.md) tamamlayın. Ardından Hesap ekle → Google yolunu izleyin.
+- **Google ve Microsoft hesapları** için Hesap ekle ekranında ilgili sağlayıcıyı seçin. İlk kurulum gerekiyorsa [Google JSON dosyasını seçin](docs/google-oauth.md) veya [Microsoft istemci kimliğini yapıştırın](docs/microsoft-oauth.md). Sonraki girişler tarayıcıda açılır.
 - **Outlook 2016** temasını Ayarlar → Görünüm → Renkler bölümünden seçin. Klasik görünüm için açık modu kullanın.
 - **Kaydırma çubukları** kaydırılabilir içerikte varsayılan olarak görünür. Görünüm bölümünden kapatabilirsiniz.
-- **Gizlilik derecesi** için Ayarlar → Yazma bölümünde bir varsayılan seçin. Kurum adı isteğe bağlıdır. Yazma ekranında etikete tıklayarak beş düzeyden birini veya Etiketsiz seçeneğini belirleyin. Bu işaret görseldir. İletiyi şifrelemez veya erişimi kısıtlamaz.
+- **Gizlilik derecesi** seçeneğini Ayarlar → Yazma bölümünden açın. Kurum adını ve beş derecenin metnini burada düzenleyebilirsiniz. Boş bırakılan alanlarda özgün etiketler kullanılır. Gönder veya Daha sonra gönder seçildiğinde Tasnif Dışı seçili gelir. 1–5 ile bir derece, 0 ile Etiketsiz seçilebilir. Enter onaylar, Esc taslağa döner. Mevcut etiketi koruma açıksa yanıt ve iletmelerde tanınan derece yeniden sorulmaz. Etiket iletiyi şifrelemez veya erişimi kısıtlamaz.
+- **İletiyi ek olarak gönderme** için listedeki iletiyi açık yazma penceresine sürükleyin. Her seçili satırdan bir özgün `.eml` dosyası eklenir. Gruplu konuşmada yalnızca son görünen ileti alınır. Özgün iletinin ekleri ve başlıkları da paylaşılır. Ek hazırlandıktan sonra alıcıları kontrol edip gönderin.
 
 ## Geliştirme
 

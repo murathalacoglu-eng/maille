@@ -451,6 +451,7 @@ pub(super) struct SettingsWindow {
     custom_dark: Option<bool>,
     custom_role: usize,
     classification_org: Entity<TextInput>,
+    classification_labels: [Entity<TextInput>; 5],
     custom_hex: Entity<TextInput>,
     custom_hex_for: Option<(bool, usize, u32)>,
     /// The width a card's row has inside its padding, at the window's width now: what a
@@ -768,6 +769,32 @@ impl SettingsWindow {
                 }
             },
         ));
+        let descriptions = owner.read(cx).settings.classification_labels.clone();
+        let classification_labels = std::array::from_fn(|i| {
+            let default = crate::classification::LABELS[i];
+            let field = cx.new(|cx| {
+                let mut input = TextInput::new(cx, default, t.faint, t.violet);
+                input.tab_moves_focus();
+                input.set_label(default);
+                input.set(descriptions[i].clone(), usize::MAX, cx);
+                input
+            });
+            subscriptions.push(
+                cx.subscribe(&field, move |this, field, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Changed) {
+                        let value = field
+                            .read(cx)
+                            .text()
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(120)
+                            .collect();
+                        this.set(cx, |n| n.settings.classification_labels[i] = value);
+                    }
+                }),
+            );
+            field
+        });
         let record_focus = cx.focus_handle();
         let dialog_focus = cx.focus_handle();
         let sidebar_search = field(cx, || t!("settings-search"));
@@ -988,6 +1015,7 @@ impl SettingsWindow {
             custom_dark: None,
             custom_role: 0,
             classification_org,
+            classification_labels,
             custom_hex,
             custom_hex_for: None,
             room: f32::MAX,
@@ -6745,28 +6773,9 @@ impl SettingsWindow {
             "settings-classification",
             "settings-classification-detail"
         );
-        let off = t!("settings-undo-send-off");
-        let options: Vec<&str> = std::iter::once(off.as_ref())
-            .chain(
-                crate::classification::LABELS
-                    .iter()
-                    .map(|s| s.split(" / ").next().unwrap_or(s)),
-            )
-            .collect();
-        let mut markings = vec![row(
-            t,
-            &default_label.label(),
-            &t!("settings-classification-detail"),
-            self.choice(
-                t,
-                default_label.id,
-                &default_label.label(),
-                &options,
-                level as usize,
-                cx,
-                |n, index| n.settings.classification = index as u8,
-            ),
-        )];
+        let mut markings = vec![self.toggle(t, default_label, level > 0, cx, |n| {
+            n.settings.classification = if n.settings.classification == 0 { 1 } else { 0 }
+        })];
         if level > 0 {
             let focus = self.classification_org.read(cx).focus_handle(cx);
             markings.push(self.setting_row(
@@ -6804,6 +6813,52 @@ impl SettingsWindow {
                 inherit,
                 cx,
                 |n| n.settings.classification_inherit = !n.settings.classification_inherit,
+            ));
+            let fields = self
+                .classification_labels
+                .iter()
+                .enumerate()
+                .map(|(i, field)| {
+                    let focus = field.read(cx).focus_handle(cx);
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(dp(8.))
+                        .w_full()
+                        .child(
+                            div()
+                                .w(dp(18.))
+                                .text_color(t.text2)
+                                .child((i + 1).to_string()),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_w(dp(0.))
+                                .h(dp(34.))
+                                .flex()
+                                .items_center()
+                                .bg(t.hover)
+                                .border_1()
+                                .border_color(t.border)
+                                .rounded(dp(6.))
+                                .px(dp(10.))
+                                .child(div().w_full().child(field.clone()))
+                                .child(self.stops.reveal_for(&focus, 6., t)),
+                        )
+                })
+                .collect::<Vec<_>>();
+            markings.push(stacked_row(
+                t,
+                &t!("settings-marking-labels"),
+                &t!("settings-marking-help"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(dp(6.))
+                    .children(fields),
             ));
         }
         let undo_label = setting!(

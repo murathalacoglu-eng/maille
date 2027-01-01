@@ -230,3 +230,8 @@ scam-reply-warned = Yanıtladığınız e-posta dolandırıcılık olabilir. Yan
 scam-reply-instead = Bunun yerine { $address } adresini yanıtla
 
 compose-unmarked = Etiketsiz
+compose-marking-title = Gizlilik derecesini seçin
+compose-marking-detail = Seçtiğiniz etiket iletinin başına eklenir.
+compose-marking-none = Etiketsiz gönder
+compose-mail-loading = E-posta eki hazırlanıyor…
+compose-mail-failed = E-posta eklenemedi. Bağlantıyı kontrol edip iletiyi tekrar sürükleyin.

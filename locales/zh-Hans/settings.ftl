@@ -1045,7 +1045,9 @@ settings-templates-deleted = 已删除“{ $name }”
 settings-templates-undo = 撤销
 
 settings-classification = Classification
-settings-classification-detail = Default label for new messages. Change it while composing. A label does not encrypt mail.
+settings-classification-detail = Ask for a classification before sending. A label does not encrypt mail.
 settings-classification-org = Organization
 settings-classification-placeholder = Optional
 settings-classification-inherit = Keep the classification on replies and forwards
+settings-marking-labels = Classification labels
+settings-marking-help = Text shown above the message. Leave a field empty for its original label. Up to 120 characters.
