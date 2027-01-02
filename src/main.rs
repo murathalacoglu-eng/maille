@@ -851,6 +851,10 @@ fn virtio_gpu() -> bool {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--extract-pdf-stdin")) {
+        maille_core::mime::pdf_worker();
+        return;
+    }
     memory::shape_heap();
     // Started by an assistant as its MCP helper (an AppImage's one program): relay, and
     // nothing of the app.

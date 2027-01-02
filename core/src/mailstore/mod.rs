@@ -20,6 +20,7 @@
 //! encrypted file. Queries are parameterized. Nothing here logs mail content, addresses,
 //! ids or keys.
 
+mod annual;
 mod answers;
 mod backfill;
 mod files;
@@ -29,6 +30,7 @@ mod lanes;
 mod lists;
 mod near;
 mod network;
+pub use annual::YearInfo;
 mod originals;
 pub use originals::archive_dir;
 mod overlap;
@@ -224,6 +226,9 @@ pub struct MailStore {
     /// The search index's words, once a search looked among them (`near`).
     words: Arc<near::KeptWords>,
     closed: AtomicBool,
+    annual: std::sync::OnceLock<String>,
+    year_status: Mutex<Vec<YearInfo>>,
+    year_contacts: std::sync::OnceLock<std::sync::Weak<crate::contacts::Contacts>>,
     originals: AtomicBool,
     attachment_limit: std::sync::atomic::AtomicU64,
     archive_messages: AtomicBool,
@@ -318,6 +323,8 @@ impl MailStore {
         migrate(&mut connection)?;
         parts::install(&connection)?;
         originals::install(&connection)?;
+        annual::install(&connection)?;
+        annual::register(&connection, path)?;
         let writer_path = path.to_owned();
         index_quotes(&mut connection)?;
         refetch_html_cut_by_old_limits(&mut connection)?;
@@ -427,6 +434,9 @@ impl MailStore {
             used,
             words,
             closed: AtomicBool::new(false),
+            annual: Default::default(),
+            year_status: Default::default(),
+            year_contacts: Default::default(),
             originals: AtomicBool::new(false),
             attachment_limit: std::sync::atomic::AtomicU64::new(2 * 1024 * 1024),
             archive_messages: AtomicBool::new(false),
@@ -632,7 +642,11 @@ impl MailStore {
                 let marks: Vec<String> = ONCE.iter().map(|mark| format!("'{mark}'")).collect();
                 tx.execute_batch(&format!(
                     "DELETE FROM search; DELETE FROM members; DELETE FROM met; DELETE FROM near_words;
-                     DELETE FROM threads; DELETE FROM discarded_parts; DELETE FROM mailboxes; DELETE FROM listed;
+                     DELETE FROM threads;
+                     DELETE FROM year_queue WHERE kind=0;
+                     DELETE FROM year_links WHERE year IN (SELECT year FROM year_books WHERE protected=1);
+                     DELETE FROM year_books WHERE protected=1;
+                     DELETE FROM discarded_parts; DELETE FROM mailboxes; DELETE FROM listed;
                      DELETE FROM state
                        WHERE key NOT IN ('imported', 'window', 'fill_bytes', {});",
                     marks.join(", ")
@@ -909,6 +923,7 @@ impl MailStore {
         let looked = self.read_to_search(|db| {
             let db = db.unchecked_transaction()?;
             let matching = near::widened(&db, &self.words, query, matching)?;
+
             let mut count = 0;
             visit_found(&db, &matching, false, first, |rowid| {
                 count += usize::from(rest.is_empty() || asked.matches(&db, rowid)?);
@@ -977,6 +992,11 @@ impl MailStore {
         if count == 0 {
             return Ok(());
         }
+        let extra = if messages {
+            Vec::new()
+        } else {
+            annual::find::hits(self, query, count)
+        };
         let asked = answers::Asked::new(&rest, label);
         let looked = self.read_to_search(|db| {
             // One look at the database, so the rows are the ones the index found.
@@ -1000,6 +1020,37 @@ impl MailStore {
                 None => (i64::MAX, i64::MAX),
             };
             let matching = near::widened(&db, &self.words, query, matching)?;
+            if !extra.is_empty() {
+                // Merge the live index (which includes rows still downloading)
+                // and annual hits, retaining the same cursor and tie ordering.
+                let mut candidates = std::collections::BTreeSet::new();
+                let mut lookup =
+                    db.prepare_cached("SELECT timestamp_ms,rowid FROM threads WHERE id=?1")?;
+                for id in &extra {
+                    if let Some(pos) = lookup
+                        .query_row([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                        .optional()?
+                        && pos < past
+                        && (rest.is_empty() || asked.matches(&db, pos.1)?)
+                    {
+                        candidates.insert(pos);
+                    }
+                }
+                let mut stamps =
+                    db.prepare_cached("SELECT timestamp_ms FROM threads WHERE rowid=?1")?;
+                let mut found = 0;
+                visit_found(&db, &matching, messages, past, |id| {
+                    if rest.is_empty() || asked.matches(&db, id)? {
+                        candidates.insert((stamps.query_row([id], |r| r.get::<_, i64>(0))?, id));
+                        found += 1;
+                    }
+                    Ok(found < count)
+                })?;
+                for (_, id) in candidates.into_iter().rev().take(count) {
+                    each(read.query_row([id], |r| read_row(r, false, None))?.1);
+                }
+                return Ok(());
+            }
             let mut found = 0;
             visit_found(&db, &matching, messages, past, |rowid| {
                 if rest.is_empty() || asked.matches(&db, rowid)? {
@@ -1089,7 +1140,10 @@ impl MailStore {
     /// Takes a thread out of the store (deleted for good). Blocking (disk).
     pub fn forget_thread(&self, thread_id: &str) -> Result<()> {
         let id = thread_id.to_string();
-        self.write(move |tx| delete_thread(tx, &id))
+        self.write(move |tx| {
+            annual::deleted(tx, &id)?;
+            delete_thread(tx, &id)
+        })
     }
 
     /// Takes what was just deleted for good out of the store: a message row, or a thread with
@@ -1211,12 +1265,12 @@ fn prune_window(tx: &Transaction, cutoff: i64) -> Result<()> {
     tx.execute(
         &format!(
             "DELETE FROM search WHERE rowid IN
-             (SELECT rowid FROM threads WHERE timestamp_ms < ?1 AND {NOT_A_DRAFT})"
+             (SELECT rowid FROM threads WHERE timestamp_ms < ?1 AND {NOT_A_DRAFT} AND NOT EXISTS (SELECT 1 FROM year_links l JOIN year_books b ON b.year=l.year WHERE l.thread=threads.id AND b.protected=1))"
         ),
         params![cutoff],
     )?;
     tx.execute(
-        &format!("DELETE FROM threads WHERE timestamp_ms < ?1 AND {NOT_A_DRAFT}"),
+        &format!("DELETE FROM threads WHERE timestamp_ms < ?1 AND {NOT_A_DRAFT} AND NOT EXISTS (SELECT 1 FROM year_links l JOIN year_books b ON b.year=l.year WHERE l.thread=threads.id AND b.protected=1)"),
         params![cutoff],
     )?;
     // Each mailbox that had more than the window now has it down to the window; where
@@ -3360,6 +3414,9 @@ fn place(tx: &Transaction, rowid: i64, summary: &Summary, all: &[Mailbox]) -> Re
 }
 
 fn delete_thread(tx: &Transaction, id: &str) -> Result<()> {
+    if annual::protected(tx, id)? {
+        return Ok(());
+    }
     if !mail::is_message_row(id) {
         delete_messages_of(tx, id, &std::collections::HashSet::new())?;
     }
@@ -3572,8 +3629,8 @@ fn put_data(
     let bytes = data.len() + html.map_or(0, str::len);
     tx.prepare_cached(
         "INSERT INTO contents (thread, snippet, message_count, data, html, bytes, opened_ms)
-         VALUES (?1, ?2, ?3, CASE WHEN length(?4)>=65536 THEN mail_pack(?4) ELSE ?4 END,
-           CASE WHEN ?8 IS NOT NULL THEN ?8 WHEN octet_length(?5)>=65536 THEN mail_pack(?5) ELSE ?5 END, ?6, ?7)
+         VALUES (?1, ?2, ?3, CASE WHEN EXISTS(SELECT 1 FROM year_account) THEN year_pack(?4,?9,(SELECT owner FROM year_account)) WHEN length(?4)>=65536 THEN mail_pack(?4) ELSE ?4 END,
+           CASE WHEN ?8 IS NOT NULL THEN ?8 WHEN EXISTS(SELECT 1 FROM year_account) THEN year_pack(?5,?9,(SELECT owner FROM year_account)) WHEN octet_length(?5)>=65536 THEN mail_pack(?5) ELSE ?5 END, ?6, ?7)
          ON CONFLICT (thread) DO UPDATE SET snippet = excluded.snippet,
            message_count = excluded.message_count, data = excluded.data, html = excluded.html,
            bytes = excluded.bytes, opened_ms = excluded.opened_ms",
@@ -3586,7 +3643,8 @@ fn put_data(
         html,
         bytes as i64,
         now_ms(),
-        html_source
+        html_source,
+        content.header.date_ms
     ])?;
     answers::forget(tx, rowid)?;
     answers::index_recipients(tx, rowid, content)?;

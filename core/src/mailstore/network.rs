@@ -558,7 +558,9 @@ fn reconcile(
         .collect::<rusqlite::Result<Vec<i64>>>()?;
     for thread in listed.into_iter().filter(|t| !kept.contains(t)) {
         tx.execute(
-            "DELETE FROM members WHERE mailbox = ?1 AND thread = ?2",
+            "DELETE FROM members WHERE mailbox = ?1 AND thread = ?2 AND NOT EXISTS
+            (SELECT 1 FROM threads t JOIN year_links l ON l.thread=t.id JOIN year_books b ON b.year=l.year
+             WHERE t.rowid=members.thread AND b.protected=1)",
             params![name, thread],
         )?;
     }
@@ -569,7 +571,9 @@ fn reconcile(
 fn finish_check(tx: &Transaction, name: &str, edge: Option<Cursor>) -> Result<()> {
     let edge = edge.unwrap_or(Cursor::TOP);
     tx.execute(
-        "DELETE FROM members WHERE mailbox = ?1 AND (timestamp_ms, thread) < (?2, ?3)",
+        "DELETE FROM members WHERE mailbox = ?1 AND (timestamp_ms, thread) < (?2, ?3) AND NOT EXISTS
+            (SELECT 1 FROM threads t JOIN year_links l ON l.thread=t.id JOIN year_books b ON b.year=l.year
+             WHERE t.rowid=members.thread AND b.protected=1)",
         params![name, edge.timestamp_ms, edge.thread],
     )?;
     tx.execute(
@@ -1078,7 +1082,10 @@ fn apply(
             past_window_in(tx, summary, all, cutoff)?;
             delete_thread(tx, id)
         }
-        None => delete_thread(tx, id),
+        None => {
+            super::annual::deleted(tx, id)?;
+            delete_thread(tx, id)
+        }
     }
 }
 

@@ -83,6 +83,10 @@ impl Default for Book {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Known {
     name: String,
+    // The name's own source and date, independent of the most recent
+    // interaction. A received From outranks a previously typed recipient.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_evidence: Option<(u8, i64)>,
     #[serde(skip)]
     folded: std::sync::OnceLock<(String, String)>,
     /// When the user wrote to them (milliseconds since the epoch), newest first.
@@ -114,12 +118,16 @@ impl Known {
     /// Notes a message at `at`; says whether anything changed.
     /// `hearsay`: the name is what someone else calls them (a To or Cc of mail received).
     fn note(&mut self, name: &str, hearsay: bool, kind: Kind, at: i64) -> bool {
-        let newest = self.sent.first().max(self.seen.first()).copied();
+        let source = match (kind, hearsay) {
+            (_, true) => 1,
+            (Kind::Sent, false) => 2,
+            (Kind::Seen, false) => 3,
+        };
+        let mut changed = self.accept_name(name, (source, at));
         let times = match kind {
             Kind::Sent => &mut self.sent,
             Kind::Seen => &mut self.seen,
         };
-        let mut changed = false;
         if !times.contains(&at) {
             let place = times.partition_point(|t| *t > at);
             if place < TIMES_KEPT {
@@ -128,17 +136,28 @@ impl Known {
                 changed = true;
             }
         }
-        // The newest name a person goes by wins; an empty one never replaces one, nor does
-        // one a stranger gave them.
-        if !name.is_empty()
-            && self.name != name
-            && (self.name.is_empty() || (!hearsay && newest.is_none_or(|n| at >= n)))
-        {
-            self.name = name.to_string();
-            self.folded.take();
-            changed = true;
-        }
         changed
+    }
+
+    fn evidence(&self) -> (u8, i64) {
+        // Earlier books kept no source. A received display name can
+        // supersede these without treating a later Cc as its timestamp.
+        self.name_evidence
+            .unwrap_or((2, self.sent.first().copied().unwrap_or(i64::MIN)))
+    }
+
+    fn accept_name(&mut self, name: &str, evidence: (u8, i64)) -> bool {
+        if name.is_empty()
+            || (!self.name.is_empty() && (evidence.0 == 1 || evidence <= self.evidence()))
+        {
+            return false;
+        }
+        self.name_evidence = Some(evidence);
+        if self.name != name {
+            self.name = name.to_owned();
+            self.folded.take();
+        }
+        true
     }
 
     /// Higher for people written to, and for recent mail.
@@ -153,16 +172,13 @@ impl Known {
     }
 
     fn merge(&mut self, other: &Known) {
+        self.accept_name(&other.name, other.evidence());
         self.last_direct = self.last_direct.max(other.last_direct);
         for at in &other.sent {
             self.note("", false, Kind::Sent, *at);
         }
         for at in &other.seen {
             self.note("", false, Kind::Seen, *at);
-        }
-        if self.name.is_empty() {
-            self.name = other.name.clone();
-            self.folded.take();
         }
     }
 }
@@ -353,7 +369,8 @@ pub fn rank_allowed<'a>(
     for found in saved {
         add(found.person, found.score * SAVED_WEIGHT, true);
     }
-    for (account, book) in books {
+    let books: Vec<_> = books.into_iter().collect();
+    for &(account, book) in &books {
         let weight = if account == from { 2.0 } else { 1.0 };
         for (person, score) in book.suggest(token) {
             add(person, score * weight, false);
@@ -374,6 +391,25 @@ pub fn rank_allowed<'a>(
             add(person.clone(), 0.25, false);
         }
     }
+    // A stale row in the open folder (or a different account) can
+    // suggest a previous employee. Resolve by address before filtering.
+    let mut best = HashMap::new();
+    for (_, book) in books {
+        let state = book.state.lock().unwrap();
+        for (address, (person, _, saved)) in &mut found {
+            if *saved {
+                continue;
+            }
+            let Some(known) = state.book.people.get(address) else {
+                continue;
+            };
+            if !known.name.is_empty() && best.get(address).is_none_or(|e| *e < known.evidence()) {
+                best.insert(address.clone(), known.evidence());
+                person.name.clone_from(&known.name);
+            }
+        }
+    }
+    found.retain(|_, (person, _, saved)| *saved || matches(person, token));
     let mut found: Vec<(Person, f64, bool)> = found.into_values().collect();
     found.sort_by(|a, b| {
         b.1.total_cmp(&a.1)
@@ -655,7 +691,17 @@ impl Contacts {
         let mut state = self.state.lock().unwrap();
         let State { book, me, .. } = &mut *state;
         let (mut changed, mut wrote) = (false, false);
+        let mut renamed = false;
         for met in mets {
+            if !met.sent && !renamed && !automated(&met.from.address) {
+                let address = met.from.address.trim().to_lowercase();
+                if let Some(old) = book.people.get(&address)
+                    && (3, met.timestamp_ms) > old.evidence()
+                {
+                    let name = clean_name(&met.from.name, &address);
+                    renamed = !name.is_empty() && !old.name.is_empty() && name != old.name;
+                }
+            }
             let mut learnt = book.learn(met, me);
             if direct {
                 for person in met.to.iter().chain(&met.cc) {
@@ -684,13 +730,14 @@ impl Contacts {
         // waits goes with the next mail listed or read. Who the user writes to never waits.
         let background = crate::quota::current() == crate::quota::Priority::Background;
         let waits = !direct
+            && !renamed
             && (background || !wrote)
             && state.saved.is_some_and(|at| at.elapsed() < SAVED_EVERY);
         if state.unsaved && !waits {
             Self::save(&mut state);
         }
         drop(state);
-        if wrote {
+        if wrote || renamed {
             self.moved();
         }
     }
@@ -2136,6 +2183,44 @@ mod tests {
             addresses(&contacts.suggest("help")),
             ["noreply@help.example"]
         );
+    }
+
+    #[test]
+    fn role_address_follows_new_sender_across_accounts_and_restart() {
+        let book = Contacts::new("me@example.com");
+        let other = Contacts::new("other@example.org");
+        let address = "bt@example.org";
+        let old = person("Aylin Yılmaz", address);
+        let new = person("Cem Aksoy", "BT@EXAMPLE.ORG");
+        let store = Arc::new(Store::temp());
+        book.attach(&store);
+        book.learn(&[met(old.clone(), &[me()], 10, false)]);
+        assert_eq!(book.suggest("aylin")[0].0.name, old.name);
+        other.learn(&[met(old.clone(), &[me()], 10, false)]);
+        book.learn(&[met(me(), std::slice::from_ref(&old), 45, true)]);
+        book.learn(&[met(new.clone(), &[me()], 20, false)]);
+        book.learn(&[
+            met(old.clone(), &[me()], 12, false),
+            met(me(), std::slice::from_ref(&old), 50, true),
+            met(person("", "bt@example.org"), &[me()], 60, false),
+            met(
+                person("Team", "team@example.org"),
+                std::slice::from_ref(&old),
+                70,
+                false,
+            ),
+        ]);
+        let loaded = Contacts::new("me@example.com");
+        loaded.attach(&store);
+        for b in [&book, &loaded] {
+            assert_eq!(b.name_of(address).as_deref(), Some("Cem Aksoy"));
+            assert!(b.suggest("aylin").is_empty());
+            let ranked = |q| rank(q, "old", [("old", &other), ("new", b)], [&old], &[], &[]);
+            assert!(ranked("aylin").is_empty());
+            assert_eq!(ranked("bt").len(), 1);
+            assert_eq!(ranked("bt")[0].name, "Cem Aksoy");
+            assert_eq!(ranked("cem")[0].address, address);
+        }
     }
 
     #[test]

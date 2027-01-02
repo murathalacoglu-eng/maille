@@ -1,33 +1,35 @@
-# Maille aylık posta arşivi
+# Maille yıllık posta arşivi
 
-Ayarlar → Hesaplar → **Aylık EML arşivini aç** seçeneği o hesabın dosyalarını gösterir. Windows’ta `%APPDATA%\Maille\Arsiv\Hesaplar` altında e-posta adresiyle bir kısayol oluşturulur. Asıl dizin `%APPDATA%\Maille\Arsiv\store-<hesap kimliği>` altında bulunur. Yedek alırken kısayolun hedefindeki ay klasörlerini kopyalayın.
+Ayarlar → Hesaplar → **Yıllık arşivi aç** ile ilgili hesap klasörünü açın. Windows’ta %APPDATA%\Maille\Arsiv\Hesaplar altındaki e-posta adresi gerçek dizine bağlanır. Yedek için bağlantının içindeki dört basamaklı yıl klasörlerini kopyalayın.
 
-```text
-2026-01/
-    2026-01-31_17-04-58_<sha256>.eml
-2026-02/
-    2026-02-01_00-01-02_<sha256>.eml
-Tarihsiz/
-```
+## Sunucudan silmeden önce
 
-- İleti başlığındaki tarih, göndericinin saat dilimindeki haliyle kullanılır. Bulunamazsa posta kaydındaki zaman UTC olarak kullanılır. Her ikisi de eksikse ileti `Tarihsiz` klasörüne gider.
-- `.eml` sağlayıcıdan alınan özgün baytları içerir. Adın sonundaki 64 onaltılık karakter içeriğin SHA-256 özetidir. Aynı hesaptaki aynı tarih ve aynı içeriğe sahip kopyalar tek dosyayı paylaşır. Dosya adlarını değiştirmeyin. `.tmp` henüz tamamlanmamış yazma işlemini, `.damaged` ise doğrulanamayan eski kopyayı gösterir.
-- Önceki sürümde dizine kaydedilmiş tam dosyalar arka planda küçük gruplar halinde aktarılır. Eski dosya ancak içerik doğrulanıp yeni dosya yazıldıktan ve dizin güncellendikten sonra kaldırılır. Aktarım sürerken eski `mail\originals` klasörüne dokunmayın.
-- `mail\parts` hızlı görüntüleme ve tek tek alınan ekler için önbellektir. Önbellek, arama dizini ve hesap ayarları ayrı tutulur. Arşivdeki EML dosyaları şifresizdir. Paylaşımlı bilgisayarda ve yedekleme konumunda klasör erişimlerini gözetin.
-- Tamamlanmış EML dosyaları sunucudaki silme, hesap kaldırma veya önbellek temizleme sonrasında kalır. Disk kullanımı ve gizlilik açısından arşiv kopyalarını ayrıca yönetin.
+1. Saklamak istediğiniz yılda **Arşivde tut** seçeneğini açın. Diğer yıllar normal sunucu eşitlemesine devam eder. Bu düğme sunucudan ileti silmez.
+2. Geçmiş indirmesinin bitmesini ve ilgili yılın eksik orijinal sayısının sıfıra düşmesini bekleyin. Korumalı yıllar büyük ekleri de indirmeye çalışır. Erişilemeyen veya henüz listelenmeyen bir ileti yedeğe giremez. Sayaç yalnızca yerel arşive giren iletileri kapsar.
+3. İleti sayısını sunucuyla karşılaştırın. Özellikle en eski tarihleri, ekleri ve birden fazla yılı kapsayan yazışmaları kontrol edin. Başka bir diskte doğruladığınız bir kopya olmadan sunucuyu boşaltmayın.
 
-## Yedek kapsamı
+## Yedekleme
 
-**Sunucudaki kutuyu henüz boşaltmayın.** İlk eşitleme sürerken, bağlantı kesildiğinde veya indirme sınırına takılan ekler olduğunda arşiv eksik olabilir. Taslaklar kapsam dışındadır. Tek bir eki indirmek de tüm özgün iletinin indirildiğini göstermez. Tüm ekler gerekiyorsa otomatik indirme sınırını **Tümü** olarak seçin ve eşitlemenin tamamlanmasını bekleyin. İletilerin klasörleri, etiketleri, okunma bilgisi ve sunucu kayıtları EML yedeğinden otomatik kurulmaz.
+Maille’yi tamamen kapatın. Bir yıl klasörünün **tamamını** başka bir konuma kopyalayın. Yıllık arşiv ve kişi kayıtları şifrelenmez. Yedeklerinize erişimi sınırlandırın.
 
-## Kopyayı denetleme
+- **messages.db** yılda bir SQLite dosyasıdır. İleti başlıklarını, aranabilir metni, sıkıştırılmış görüntüleme verisini ve küçük, eksiz orijinalleri içerir.
+- **archive.json** hangi hesap ve yıl için oluşturulduğunu belirler. Bu eşleştirme kötü niyetli değişikliklere karşı kimlik doğrulaması sağlamaz. Yalnız kendi güvenilir yedeklerinizi kullanın.
+- **attachments** klasöründe ekli ya da büyük iletiler özgün biçimleriyle sıkıştırılmış olarak ay bazında saklanır. Dosya adları içerikten türetilir.
+- **search** yerel arama indeksidir. Eksikse arka planda yeniden oluşturulur. 0000 klasörü tarihsiz iletiler içindir.
+- Önceki sürümün aylık EML klasörlerini de koruyun. Yalnız eski biçimdeki bağımsız EML dosyalarını kopyalamak otomatik içe aktarma başlatmaz.
 
-Hesabın ay klasörlerini ayrı bir diske kopyaladıktan sonra proje dizininde PowerShell ile çalıştırın. İlk yol kopyayı, ikinci yol kaynak hesabı gösterir.
+Aşağıdaki komut kapalı uygulamanın kaynak ve kopya hesap klasörlerindeki yıllık veritabanlarını, tanımları ve ek dosyalarını SHA-256 ile karşılaştırır. Arama indeksi karşılaştırılmaz. Eski EML dosyaları kendi adlarındaki özetle kontrol edilir.
 
-```powershell
+~~~powershell
 .\scripts\Test-MailArchive.ps1 -Path 'E:\Yedek\hesap' -Reference "$env:APPDATA\Maille\Arsiv\Hesaplar\hesap@example.com"
-```
+~~~
 
-Araç dosyalara yazmaz. Kopyadaki dosyaları tek tek okur ve adlarındaki özetle karşılaştırır. `Verified` doğrulanan, `Damaged` bozuk, `Unexpected` biçimi beklenmeyen, `Missing` kaynakta olup kopyada bulunmayan EML sayısıdır. `-Reference` verilmezse yalnızca mevcut dosyaların bütünlüğü denetlenir. Yeni postalar kontrol sırasında kaynak dizine eklenebileceğinden son karşılaştırmayı Maille kapalıyken yapın.
+## Geri yükleme
 
-Bu kontrol kaynak ile sunucunun aynı sayıda ileti içerdiğini kanıtlamaz. Şu an dosyalar EML destekleyen okuyucularda açılabilir. Arşivi Maille listesine yeniden ekleme, sunucu temizleme ve otomatik bulut yedekleme bu sürümde yapılmaz.
+Aynı hesabı etkinleştirin, arşiv konumunu açın ve uygulamayı kapatın. Yedekteki yıl dizinini bu konuma yapıştırın. Var olan aynı adlı yılın üzerine yazmayın. Farklı kopyaları dosya yöneticisiyle birleştirmek verileri kaybettirebilir. Maille açıldığında yeni yıl klasörlerini denetler. Tanınan kopyalar yerel olarak korunur ve yeniden indekslenir. Bu işlem sunucuya ileti yüklemez. Büyük arşivlerde işlem zaman alır.
+
+Yıl kopyası, hesap oturumu, bekleyen gönderimler, taslaklar, ayarlar ve kişi geçmişinin tam yedeği değildir. Ortak contacts.db hesapların yerel otomatik tamamlama kayıtlarını saklar.
+
+## Arama
+
+Örnek sorgular arasında **yıl:2025 fatura**, **kimden:ayşe**, **kime:deniz**, **konu:teklif**, **ek:pdf**, **boyut:>5MB** ve **okunmamış:evet** bulunur. İndirilmemiş eklerin içi aranamaz. Metin çıkarma, 16 MiB sınırındaki iletilerde en fazla dört adet, her biri en çok 2 MiB olan PDF, DOCX ve XLSX belgesi ve toplam 64 KiB metinle sınırlıdır. Taranmış görüntüler OCR işleminden geçirilmez.

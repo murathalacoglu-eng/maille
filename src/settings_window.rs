@@ -8976,6 +8976,48 @@ impl SettingsWindow {
                 }
             })),
         );
+        let mut rows = vec![keep_row, used_row];
+        if let Some(db) = self.owner.read(cx).db_of(account) {
+            for info in db.years() {
+                let (year, on) = (info.year, info.protected);
+                let id = account.to_owned();
+                let handle = db.clone();
+                let title = t!("settings-year-archive", year = year.to_string());
+                rows.push(row(
+                    t,
+                    &title,
+                    &t!(
+                        "settings-year-detail",
+                        count = info.count.to_string(),
+                        pending = info.incomplete.to_string()
+                    ),
+                    switch(t, ("archive-year", year as usize), on)
+                        .a11y_button(title.clone())
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let db = handle.clone();
+                            let id = id.clone();
+                            cx.spawn(async move |this, cx| {
+                                let result = cx
+                                    .background_executor()
+                                    .spawn(async move { db.protect_year(year, !on) })
+                                    .await;
+                                let _ = this.update(cx, |this, cx| {
+                                    if result.is_ok() {
+                                        if !on {
+                                            this.owner.update(cx, |n, cx| n.refill(&[id], cx));
+                                        }
+                                    } else {
+                                        eprintln!("maille: cannot update archive retention");
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        })),
+                ));
+            }
+        }
+        rows.push(clear_row);
         Some(group(
             t,
             Some(
@@ -8989,7 +9031,7 @@ impl SettingsWindow {
                 )
                 .label(),
             ),
-            vec![keep_row, used_row, clear_row],
+            rows,
         ))
     }
 

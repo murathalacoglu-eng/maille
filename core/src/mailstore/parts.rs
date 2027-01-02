@@ -61,7 +61,9 @@ pub(super) fn register(
             _ => return Ok(Value::Null),
         };
         let body = std::str::from_utf8(bytes).ok().and_then(|key| {
-            if html && originals::is_source(key) {
+            if annual::cache_key(key) {
+                annual::cached(&path, key)
+            } else if html && originals::is_source(key) {
                 originals::load_html(&path, key)
             } else {
                 load(records.as_ref()?, key)
@@ -69,7 +71,7 @@ pub(super) fn register(
         });
         if body.is_none()
             && let Ok(name) = std::str::from_utf8(bytes)
-            && (valid(name) || (html && originals::is_source(name)))
+            && (valid(name) || annual::cache_key(name) || (html && originals::is_source(name)))
         {
             let mut queue = locked(&missing);
             if queue.len() < 512 {
@@ -160,7 +162,12 @@ pub(super) fn sweep(db: &mut Connection, path: &Path) -> Result<bool> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(keys);
     for key in names {
-        let result = if valid(&key) {
+        let result = if annual::cache_key(&key) {
+            if annual::release(&tx, path, &key).is_err() {
+                continue;
+            }
+            Ok(())
+        } else if valid(&key) {
             std::fs::remove_file(root(path).join(&key[..2]).join(format!("{key}.bin")))
         } else {
             Ok(())

@@ -1388,6 +1388,16 @@ impl Maille {
             self.switch_account(other, cx);
             return;
         }
+        // The first Google sign-in opens the store before the profile
+        // response supplies its address. Start the same idempotent worker
+        // used on relaunch as soon as the account has been identified.
+        if let Some(db) = self.db_of(&id) {
+            db.start_years(
+                email,
+                self.client_for(Some(&id))
+                    .and_then(|c| c.contacts().map(std::sync::Arc::downgrade)),
+            );
+        }
         match self.settings.accounts.iter_mut().find(|a| a.id == id) {
             Some(entry) if entry.email == email => return,
             Some(entry) => entry.email = email.to_string(),

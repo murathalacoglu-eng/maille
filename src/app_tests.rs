@@ -756,6 +756,29 @@ fn c_opens_the_composer() {
 }
 
 #[test]
+fn first_google_profile_starts_years_after_database_opens() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, maille, cx) = open(&mut app);
+    let db = maille_core::mailstore::MailStore::temp();
+    let root = db.path().with_file_name("Arsiv");
+    maille.update(cx, |m, cx| {
+        let id = mail::new_account_id().unwrap();
+        m.reset_account(id.clone(), cx);
+        m.dbs.insert(id, db.clone());
+        assert!(!root.exists());
+        m.remember_account("late-profile@example.org", cx);
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !root.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        root.exists(),
+        "waiting for the profile must not postpone archiving until relaunch"
+    );
+}
+
+#[test]
 fn signed_in_the_inbox_lists_the_accounts_mail() {
     let fake = Fake::new("me@example.com");
     fake.add(Fake::thread("t1", &["INBOX", "UNREAD"], 2_000));
@@ -800,14 +823,43 @@ pub(super) fn wait(cx: &mut gpui::VisualTestContext, time: Duration) {
 pub(super) fn downloaded(maille: &Entity<Maille>, cx: &mut gpui::VisualTestContext) {
     // The downloads run on threads of their own, by the real clock.
     let started = std::time::Instant::now();
+    let mut moved = started;
+    let mut previous = Vec::new();
     loop {
         cx.run_until_parked();
-        if maille.read_with(cx, |n, _| {
-            n.fills_starting.is_empty() && n.fills.values().all(|f| !f.progress().running)
-        }) {
+        let (finished, mut progress) = maille.read_with(cx, |n, _| {
+            let mut progress = Vec::new();
+            for (id, fill) in &n.fills {
+                let p = fill.progress();
+                if p.running {
+                    progress.push((
+                        id.clone(),
+                        p.threads,
+                        p.without_messages,
+                        p.originals_pending,
+                    ));
+                }
+            }
+            (n.fills_starting.is_empty() && progress.is_empty(), progress)
+        });
+        if finished {
             return;
         }
-        assert!(started.elapsed() < Duration::from_secs(30), "they end");
+        progress.sort_unstable();
+        // Real filesystem and network-worker time, independent of the
+        // simulated GUI clock. Check every phase including the originals.
+        if previous != progress {
+            previous = progress;
+            moved = std::time::Instant::now();
+        }
+        assert!(
+            moved.elapsed() < Duration::from_secs(30),
+            "download stalled {previous:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "download not finished {previous:?}"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }

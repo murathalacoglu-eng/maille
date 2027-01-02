@@ -16,6 +16,27 @@ function Get-ArchiveFiles([string] $Root) {
         }
     }
 }
+function Get-AnnualFiles([string] $Root) {
+    foreach ($folder in [IO.Directory]::EnumerateDirectories($Root)) {
+        $year = [IO.Path]::GetFileName($folder)
+        if ($year -notmatch '^\d{4}$') { continue }
+        if ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected year link.' }
+        foreach ($name in @('archive.json','messages.db')) {
+            $item = [IO.Path]::Combine($folder,$name)
+            if (![IO.File]::Exists($item)) { throw "Incomplete year $year" }
+            [IO.Path]::Combine($year,$name)
+        }
+        $files = [IO.Path]::Combine($folder,'attachments')
+        if (![IO.Directory]::Exists($files)) {continue}
+        if ([IO.File]::GetAttributes($files) -band [IO.FileAttributes]::ReparsePoint) {throw 'Unexpected attachment link.'}
+        foreach ($month in [IO.Directory]::EnumerateDirectories($files)) {
+            if ([IO.File]::GetAttributes($month) -band [IO.FileAttributes]::ReparsePoint) {throw 'Unexpected month link.'}
+            foreach ($file in [IO.Directory]::EnumerateFiles($month,'*.mime.zst')) {
+                [IO.Path]::Combine($year,'attachments',[IO.Path]::GetFileName($month),[IO.Path]::GetFileName($file))
+            }
+        }
+    }
+}
 $target = (Get-Item -LiteralPath $Path).FullName
 if (![IO.Directory]::Exists($target)) { throw 'Expected an account archive directory.' }
 $stats = [ordered]@{Verified=0; Missing=0; Damaged=0; Unexpected=0; Bytes=[long]0}
@@ -54,7 +75,33 @@ try {
                 Write-Warning "Missing: $_"
             }
         }
-        if (!$compared) { throw 'No monthly EML files in reference.' }
+        Get-AnnualFiles $origin | ForEach-Object {
+            $compared++
+            $sourceFile = [IO.Path]::Combine($origin,$_)
+            $copyFile = [IO.Path]::Combine($target,$_)
+            if (![IO.File]::Exists($copyFile)) {
+                $stats.Missing++
+                Write-Warning "Missing: $_"
+            } else {
+                foreach ($testFile in @($sourceFile,$copyFile)) {
+                    $cursor = $testFile
+                    while ($cursor -and $cursor -ne $origin -and $cursor -ne $target) {
+                        if ([IO.File]::GetAttributes($cursor) -band [IO.FileAttributes]::ReparsePoint) {throw 'Unexpected archive link.'}
+                        $cursor = [IO.Path]::GetDirectoryName($cursor)
+                    }
+                }
+                if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceFile).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $copyFile).Hash) {
+                    $stats.Verified++
+                    $stats.Bytes += (Get-Item -LiteralPath $sourceFile).Length
+                } else {
+                    $stats.Damaged++
+                    Write-Warning "Different: $_"
+                }
+            }
+        }
+        if (!$compared) { throw 'No annual archives or monthly EML files in reference.' }
+    } elseif (Get-AnnualFiles $target | Select-Object -First 1) {
+        throw 'Annual archive comparison requires -Reference to point to the source.'
     }
 } finally { $sha.Dispose() }
 [pscustomobject]$stats

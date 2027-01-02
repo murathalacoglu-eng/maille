@@ -273,9 +273,14 @@ impl Maille {
 
     /// The open mailbox was checked: the next failure is the first in a row.
     pub(super) fn check_passed(&mut self) {
+        self.check_reachable();
+        self.forget_found_mail(&self.asked_of_group());
+    }
+
+    /// The server answered, but a local page does not supersede a group search.
+    pub(super) fn check_reachable(&mut self) {
         self.reached.asked = false;
         self.reached.failed = 0;
-        self.forget_found_mail(&self.asked_of_group());
     }
 
     #[cfg(test)]

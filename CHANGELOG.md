@@ -1,5 +1,11 @@
 # Maille değişiklikleri
 
+## 0.5.0
+
+- İleti arşivi hesap ve yıl bazında tutulur. Ekli iletilerin özgün MIME içeriği ayrı dosyalarda saklanır. Korunan yıllar büyük ekleri de indirme sırasına alır. [Yedekleme ve geri yükleme](docs/arsiv.md)
+- Arama için yıllık Tantivy indeksleri ve Türkçe filtreler eklendi. İndirilen DOCX, XLSX ve metin katmanı içeren PDF eklerinin metni sınırlar dahilinde aranabilir.
+- Otomatik tamamlama kayıtları ortak bir yerel veritabanında hesap bazında saklanır. Aynı adresten farklı bir adla posta geldiğinde en yeni gönderen adı kullanılır. Eski arşivler, alıcı listeleri ve boş adlar bu bilgiyi değiştirmez. Elle kaydedilmiş kişi adları önceliğini korur.
+
 ## 0.4.1
 
 - Tam iletiler artık her hesap için ayrı, yıl ve aya göre düzenlenmiş EML klasörlerinde saklanır. Ayarlar → Hesaplar üzerinden **Aylık EML arşivini aç** düğmesiyle erişebilirsiniz. Önceki sürümdeki kayıtlı özgün iletiler arka planda taşınır.

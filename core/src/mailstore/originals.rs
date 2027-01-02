@@ -62,7 +62,7 @@ pub fn archive_dir(store: &Path) -> PathBuf {
     store.join("Arsiv")
 }
 
-fn root(db: &Path) -> PathBuf {
+pub(super) fn root(db: &Path) -> PathBuf {
     if let Some(mail) = db.parent()
         && mail.ends_with("mail")
         && let Some(store) = mail.parent()
@@ -115,6 +115,9 @@ fn hex_digest(digest: &[u8]) -> String {
 /// Prefer the EML as the HTML source when it renders identically. Never
 /// parse a huge attachment on each open just to recover a small HTML part.
 fn source(raw: &[u8], name: &str, html: Option<&str>) -> Option<Vec<u8>> {
+    if name.starts_with('y') {
+        return None;
+    }
     let html = html?;
     if html.len() < 4096 || raw.len() > 4 * 1024 * 1024 || raw.len() > html.len().saturating_mul(4)
     {
@@ -150,7 +153,17 @@ pub(super) fn load_html(path: &Path, key: &str) -> Option<Vec<u8>> {
 
 // Date and hash come from the wire, never the time of download. This also
 // makes two labels of the same message converge on one physical file.
+#[cfg(test)]
 fn publish(db: &Path, raw: &[u8], digest: &[u8], fallback: impl FnOnce() -> i64) -> Result<String> {
+    publish_at(db, raw, digest, None, fallback)
+}
+pub(super) fn publish_at(
+    db: &Path,
+    raw: &[u8],
+    digest: &[u8],
+    annual: Option<&String>,
+    fallback: impl FnOnce() -> i64,
+) -> Result<String> {
     // Preserve the sender's calendar month, including midnight in a non-UTC zone.
     let parsed =
         mail_parser::MessageParser::default().parse_headers(&raw[..raw.len().min(128 * 1024)]);
@@ -173,6 +186,9 @@ fn publish(db: &Path, raw: &[u8], digest: &[u8], fallback: impl FnOnce() -> i64)
         })
         .unwrap_or_else(|| "00000000000000".into());
     let name = format!("{stamp}{}", hex_digest(digest));
+    if let Some(own) = annual {
+        return super::annual::save_wire(&root(db), own, &name, raw);
+    }
     let path = file(db, &name).context("invalid archive name")?;
     if path.try_exists()? {
         let mut input = std::fs::File::open(&path)?;
@@ -210,7 +226,7 @@ fn restrict_archive(db: &Path) -> Result<()> {
     Ok(())
 }
 
-fn publish_file(name: String, path: PathBuf, raw: &[u8]) -> Result<(String, PathBuf)> {
+pub(super) fn publish_file(name: String, path: PathBuf, raw: &[u8]) -> Result<(String, PathBuf)> {
     let folder = path.parent().context("missing archive folder")?;
     std::fs::create_dir_all(folder)?;
     restrict(folder, 0o700);
@@ -253,7 +269,7 @@ impl Prepared {
     ) -> Result<Self> {
         let digest = Sha256::digest(bytes).to_vec();
         let extra = crate::mime::attachment_text(bytes);
-        let name = publish(&db.path, bytes, &digest, || date_ms)?;
+        let name = publish_at(&db.path, bytes, &digest, db.annual.get(), || date_ms)?;
         Ok(Self {
             html_source: source(bytes, &name, html),
             key,
@@ -270,7 +286,7 @@ pub(super) fn date(content: &Content, key: &str) -> i64 {
         .map_or(0, |h| h.date_ms)
 }
 
-fn headers(content: &Content) -> impl Iterator<Item = &crate::listing::Header> {
+pub(super) fn headers(content: &Content) -> impl Iterator<Item = &crate::listing::Header> {
     std::iter::once(&content.header)
         .chain(content.earlier.iter().map(|m| &m.header))
         .chain(content.aside.iter().map(|m| &m.header))
@@ -393,7 +409,7 @@ impl MailStore {
             if Sha256::digest(&bytes).as_slice() != digest.as_slice() {
                 continue;
             }
-            let name = publish(&self.path, &bytes, &digest, || {
+            let name = publish_at(&self.path, &bytes, &digest, None, || {
                 self.read(|db| {
                     Ok(db.query_row(
                         "SELECT data FROM loaded_contents WHERE thread=?1",
@@ -593,7 +609,13 @@ impl MailStore {
                 )?)
             })
             .ok()?;
-        match std::fs::read(file(&self.path, &name)?) {
+        let result = if name.starts_with('y') {
+            super::annual::wire(&root(&self.path), &name)
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::NotFound))
+        } else {
+            std::fs::read(file(&self.path, &name)?)
+        };
+        match result {
             Ok(bytes) if Sha256::digest(&bytes).as_slice() == digest.as_slice() => {
                 return Some(bytes);
             }
@@ -660,6 +682,12 @@ impl MailStore {
                 .query_map([thread], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?)
         })?;
+        let protected: Vec<_> = self
+            .years()
+            .into_iter()
+            .filter(|y| y.protected)
+            .map(|y| y.year)
+            .collect();
         let limit = self.attachment_limit();
         let missing = || {
             content
@@ -668,7 +696,11 @@ impl MailStore {
                 .filter(|h| !saved.contains(&h.key))
         };
         let Some(key) = missing()
-            .find(|h| required(h) <= limit)
+            .find(|h| {
+                required(h) <= limit
+                    || chrono::DateTime::from_timestamp_millis(h.date_ms)
+                        .is_some_and(|d| protected.contains(&chrono::Datelike::year(&d)))
+            })
             .map(|h| h.key.clone())
         else {
             // A message may contain both a tiny document and a large video.
@@ -754,7 +786,7 @@ impl MailStore {
             None
         };
         let date_ms = content.as_ref().map_or(0, |c| date(c, &key));
-        let name = publish(&self.path, &raw, &digest, || date_ms)?;
+        let name = publish_at(&self.path, &raw, &digest, self.annual.get(), || date_ms)?;
         let projected = source(&raw, &name, html.as_deref());
         let result = self.write(move |tx| {
             let added = tx.execute(

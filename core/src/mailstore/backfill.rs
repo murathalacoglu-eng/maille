@@ -1193,17 +1193,36 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
                     && db.originals.load(std::sync::atomic::Ordering::SeqCst) =>
             {
                 archiving = true;
-                crate::quota::background_unless(&shared.hold, || db.fetch_original(client))
-                    .and_then(|more| {
-                        if more || migrating {
-                            return Ok(Did::kept());
+                crate::quota::background_unless(&shared.hold, || {
+                    // An archive step previously paid a full page delay for every
+                    // original, even for a local cache hit. Limit both work and
+                    // elapsed time. Each request still observes quota and pause.
+                    let batch = if manner == Manner::Paced && pace.daily_bytes.is_none() {
+                        16
+                    } else {
+                        1
+                    };
+                    for _ in 0..batch {
+                        crate::quota::go_on()?;
+                        if !db.fetch_original(client)? {
+                            return Ok(false);
                         }
-                        if db.pending_originals()? > 0 {
-                            // A deferred item is not a completed archive.
-                            anyhow::bail!("waiting for a deferred original");
+                        if started.elapsed() >= Duration::from_millis(150) {
+                            break;
                         }
-                        Ok(did)
-                    })
+                    }
+                    Ok(true)
+                })
+                .and_then(|more| {
+                    if more || migrating {
+                        return Ok(Did::kept());
+                    }
+                    if db.pending_originals()? > 0 {
+                        // A deferred item is not a completed archive.
+                        anyhow::bail!("waiting for a deferred original");
+                    }
+                    Ok(did)
+                })
             }
             step => step,
         };

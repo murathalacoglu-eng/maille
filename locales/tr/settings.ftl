@@ -780,13 +780,15 @@ settings-account-shared-add = Ekle
 settings-account-shared-checking = Denetleniyor…
 settings-account-shared-remove = Paylaşılan posta kutusunu kaldır
 # The group title above the account's mail on this device.
-settings-account-archive = Aylık EML arşivini aç
+settings-account-archive = Yıllık arşivi aç
 settings-account-archive-missing = Arşiv klasörü açılamadı.
 settings-account-folder = Hesap klasörünü aç
 settings-account-folder-missing = Bu hesabın yerel klasörüne henüz erişilemiyor. İlk eşitlemeden sonra tekrar deneyin.
 settings-account-folder-ok = Tamam
 settings-account-horizon-detail = İletiler bu süre boyunca cihazınızda tutulur. Büyük eklerin indirme sınırını Genel bölümünden değiştirebilirsiniz.
 settings-account-storage = Depolama
+settings-year-archive = { $year } yılını arşivde tut
+settings-year-detail = { $count } ileti · { $pending } eksik orijinal. Açıldığında büyük ekler de indirilir. Sunucudan silinen iletiler bu bilgisayarda kalır.
 settings-account-storage-here = Bu { -device } üzerinde
 # { $messages } is settings-messages; { $date } a month and year, such as "January 2025".
 settings-account-storage-detail = { $messages }, { $date } tarihinden beri saklanıyor

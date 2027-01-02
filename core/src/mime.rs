@@ -169,6 +169,121 @@ pub(crate) fn exact_attachment(raw: &[u8], name: &str, mime: &str, size: u64) ->
     Some(own_parts(&parsed).nth(index)?.decoded().into_owned())
 }
 
+pub(crate) fn needs_bundle(raw: &[u8]) -> bool {
+    raw.len() > 1024 * 1024
+        || parse(raw).is_none_or(|m| own_parts(&m).any(|p| is_attachment(&m, &p)))
+}
+
+// Limit the combined XML stream, including ZIP entries with misleading sizes.
+fn office_text(bytes: &[u8]) -> Option<String> {
+    use quick_xml::{Reader, events::Event};
+    use std::io::{Cursor, Read};
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let mut out = String::new();
+    let mut remaining = 4 * 1024 * 1024;
+    for i in 0..archive.len().min(256) {
+        let entry = archive.by_index(i).ok()?;
+        let name = entry.name();
+        if name != "word/document.xml"
+            && name != "xl/sharedStrings.xml"
+            && !(name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml"))
+        {
+            continue;
+        }
+        let mut xml = Vec::new();
+        entry.take(remaining).read_to_end(&mut xml).ok()?;
+        remaining -= xml.len() as u64;
+        let mut reader = Reader::from_reader(&xml[..]);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Text(text)) => {
+                    let text = text.decode().ok()?;
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        out.push_str(text);
+                        out.push(' ');
+                    }
+                    if out.len() >= 65536 {
+                        return Some(out);
+                    }
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    Some(out)
+}
+
+// Parse PDFs in a short-lived child. Only bounded bytes go through its pipes.
+// No mailbox paths or original filenames are passed on the command line.
+pub fn pdf_worker() {
+    use std::io::{Read, Write};
+    let mut bytes = Vec::new();
+    if std::io::stdin()
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .is_ok()
+        && bytes.len() <= 2 * 1024 * 1024
+        && bytes.starts_with(b"%PDF-")
+        && let Ok(text) = pdf_extract::extract_text_from_mem(&bytes)
+    {
+        let _ = std::io::stdout()
+            .write_all(&text.as_bytes()[..text.floor_char_boundary(text.len().min(65536))]);
+    }
+}
+fn pdf_text(bytes: Vec<u8>) -> Option<String> {
+    use std::{
+        io::{Read, Write},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let exe = std::env::current_exe().ok()?;
+    if exe.file_stem()?.to_str()?.to_lowercase() != "maille" {
+        return None;
+    }
+    let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .arg("--extract-pdf-stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut input = child.stdin.take()?;
+    let output = child.stdout.take()?;
+    let send = std::thread::spawn(move || input.write_all(&bytes));
+    let read = std::thread::spawn(move || {
+        let mut text = String::new();
+        output.take(65536).read_to_string(&mut text).ok()?;
+        Some(text)
+    });
+    let start = Instant::now();
+    let success = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if start.elapsed() < Duration::from_secs(4) => {
+                std::thread::sleep(Duration::from_millis(15))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    send.join().ok()?.ok()?;
+    if success { read.join().ok()? } else { None }
+}
+
 /// Index only bounded, directly decodable text. Never open embedded objects,
 /// execute a document reader or fetch linked resources.
 pub(crate) fn attachment_text(raw: &[u8]) -> String {
@@ -180,11 +295,36 @@ pub(crate) fn attachment_text(raw: &[u8]) -> String {
     let Some(parsed) = parse(raw) else {
         return out;
     };
+    let mut documents = 0;
     for part in own_parts(&parsed).take(256) {
         if out.len() >= LIMIT {
             break;
         }
-        if part.decoded_len() > 512 * 1024 || !is_attachment(&parsed, &part) {
+        if part.decoded_len() > 2 * 1024 * 1024 || !is_attachment(&parsed, &part) {
+            continue;
+        }
+        let name = part.attachment_name().unwrap_or_default().to_lowercase();
+        let pdf = part.is_content_type("application", "pdf") || name.ends_with(".pdf");
+        if pdf || name.ends_with(".docx") || name.ends_with(".xlsx") {
+            if documents >= 4 {
+                continue;
+            }
+            documents += 1;
+            let bytes = part.decoded();
+            let text = if pdf {
+                pdf_text(bytes.into_owned())
+            } else {
+                office_text(&bytes)
+            };
+            if let Some(text) = text {
+                out.push('\n');
+                out.push_str(
+                    &text[..text.floor_char_boundary((LIMIT - out.len()).min(text.len()))],
+                );
+            }
+            continue;
+        }
+        if part.decoded_len() > 512 * 1024 {
             continue;
         }
         let html = part.is_content_type("text", "html");
@@ -2186,5 +2326,29 @@ mod tests {
         assert!(html.contains(&format!("data:image/png;base64,{png}")));
         assert!(!html.contains("cid:"));
         assert!(reopened.attachments.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod archive_office {
+    #[test]
+    fn searchable_documents_exclude_macros() {
+        use std::io::{Cursor, Write};
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in [
+            ("word/document.xml", "<w:t>Şubat</w:t>"),
+            ("xl/sharedStrings.xml", "<t>İstanbul</t>"),
+            ("xl/vbaProject.bin", "<t>ignore</t>"),
+        ] {
+            zip.start_file(
+                name,
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+            zip.write_all(data.as_bytes()).unwrap();
+        }
+        let b = zip.finish().unwrap().into_inner();
+        assert_eq!(super::office_text(&b).unwrap(), "Şubat İstanbul ");
     }
 }

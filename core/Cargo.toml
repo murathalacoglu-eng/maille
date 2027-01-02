@@ -11,6 +11,11 @@ publish = false
 test-support = []
 
 [dependencies]
+tantivy = { version = "0.25", default-features = false, features = ["mmap", "lz4-compression"] }
+zstd = "0.13"
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.41"
+pdf-extract = "0.10"
 anyhow = "1.0.105"
 base64 = "0.23"
 # The store's ChaCha20-Poly1305 (`store`), from the aws-lc rustls already builds.

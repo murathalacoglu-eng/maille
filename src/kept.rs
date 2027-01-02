@@ -757,6 +757,13 @@ impl Maille {
             client.keep_listed_in(&db);
         }
         db.set_attachment_limit(self.settings.attachment_limit_bytes());
+        if let Some(a) = self.settings.accounts.iter().find(|a| a.id == account) {
+            db.start_years(
+                &a.email,
+                self.client_for(Some(&account))
+                    .and_then(|c| c.contacts().map(Arc::downgrade)),
+            );
+        }
         db.start_archive(!self.settings.conversations);
         self.dbs.insert(account, db);
         self.tend_fills(cx);
@@ -1724,7 +1731,17 @@ impl Maille {
                         let from = this.next_pages.get(&view);
                         let next = with_rows_below(&mut rows, next, this.listed_rows(), from);
                         this.check_failures = 0;
-                        this.check_passed();
+                        let local_page = this.look.group_by_sender
+                            && !first
+                            && !relist
+                            && changed == 0
+                            && this.status == Status::Ready;
+                        if local_page {
+                            this.check_reachable();
+                            this.groups_due = true;
+                        } else {
+                            this.check_passed();
+                        }
                         this.answered(&this.account_id.clone());
                         this.checked.insert(this.record_for(view), asked);
                         this.paged.insert(view);
@@ -1745,6 +1762,10 @@ impl Maille {
                         );
                         match email {
                             Some(email) => this.show_inbox(email, rows, cx),
+                            // A background refresh with an empty change feed may
+                            // contain our own local edits. It cannot acknowledge
+                            // them or clear history and notices like a server list.
+                            None if local_page => this.put_on_screen(rows, false, cx),
                             None => this.install(rows, cx),
                         }
                         this.fill_ready = true;

@@ -552,10 +552,51 @@ impl Store {
     }
 
     fn write<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
-        self.write_json(name, Json::of(value)?)
+        self.write_record(name, value, false)
     }
 
+    fn contact_db(dir: &Path, create: bool) -> Result<Option<(rusqlite::Connection, &str)>> {
+        let Some(key) = dir
+            .file_name()
+            .and_then(|v| v.to_str())
+            .filter(|k| *k == "store" || k.starts_with("store-"))
+        else {
+            return Ok(None);
+        };
+        let path = dir
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("missing profile"))?
+            .join("contacts.db");
+        if !create && !path.exists() {
+            return Ok(None);
+        }
+        let db = rusqlite::Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS books(account TEXT PRIMARY KEY,book BLOB NOT NULL)",
+        )?;
+        Ok(Some((db, key)))
+    }
+    fn remove_contacts(dir: &Path) {
+        if let Ok(Some((db, key))) = Self::contact_db(dir, false) {
+            if db
+                .execute("DELETE FROM books WHERE account=?1", [key])
+                .is_err()
+            {
+                eprintln!("maille: could not clear saved address book");
+            }
+        }
+    }
     fn write_record<T: Serialize>(&self, name: &str, value: &T, durable: bool) -> Result<()> {
+        if name == "contacts"
+            && let Some((db, key)) = Self::contact_db(&self.dir, true)?
+        {
+            db.execute("INSERT INTO books(account,book) VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET book=excluded.book",rusqlite::params![key,serde_json::to_vec(value)?])?;
+            if let Ok(path) = self.path(name) {
+                let _ = std::fs::remove_file(path);
+            }
+            return Ok(());
+        }
         self.write_sealed(name, Json::of(value)?.0, durable)
     }
 
@@ -644,6 +685,14 @@ impl Store {
     }
 
     fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        if name == "contacts"
+            && let Ok(Some((db, key))) = Self::contact_db(&self.dir, false)
+            && let Ok(bytes) = db.query_row("SELECT book FROM books WHERE account=?1", [key], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+        {
+            return serde_json::from_slice(&bytes).ok();
+        }
         self.read_record(name, |bytes| serde_json::from_slice(bytes).ok())
     }
 
@@ -1008,6 +1057,9 @@ impl Store {
 
     /// Deletes a record and its claim.
     pub fn remove(&self, name: &str) {
+        if name == "contacts" {
+            Self::remove_contacts(&self.dir);
+        }
         if let Ok(path) = self.path(name) {
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_file(path.with_extension("lock"));
@@ -1037,6 +1089,9 @@ impl Store {
 
     /// Deletes every record but those whose file's name starts as one of `kept`.
     fn clear(&self, kept: &[&str]) {
+        if !kept.contains(&"contacts") {
+            Self::remove_contacts(&self.dir);
+        }
         let stays = |name: &std::ffi::OsStr| {
             let name = name.to_str().unwrap_or_default();
             kept.iter().any(|kept| name.starts_with(kept))
@@ -1138,6 +1193,7 @@ fn empty_list_at(dir: &Path, name: &str) -> bool {
 pub fn wipe(account: &str) {
     if let Ok(dir) = default_dir(account) {
         crate::mailstore::close_in(&dir);
+        Store::remove_contacts(&dir);
         if let Some(aside) = set_aside_dir(&dir) {
             let _ = std::fs::remove_dir_all(aside);
         }
@@ -1313,6 +1369,25 @@ mod tests {
         for bad in ["", "Brands", "brands1", "../x", "a-b", &"b".repeat(17)] {
             assert!(Store::open_shared(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn shared_book_isolates_accounts_and_forgetting() {
+        let root = std::env::temp_dir().join(format!(
+            "maille-address-test-{}",
+            crate::mail::random_hex(8).unwrap()
+        ));
+        let a = Store::open_with(root.join("store-a"), &[1; 32], Writer::new()).unwrap();
+        let b = Store::open_with(root.join("store-b"), &[2; 32], Writer::new()).unwrap();
+        let a = Arc::new(a);
+        a.save_soon("contacts", "one");
+        a.wait_for_writer("contacts", None);
+        b.save("contacts", &"two").unwrap();
+        assert!(root.join("contacts.db").is_file());
+        assert_eq!(a.load::<String>("contacts").as_deref(), Some("one"));
+        a.remove("contacts");
+        assert!(a.load::<String>("contacts").is_none());
+        assert_eq!(b.load::<String>("contacts").as_deref(), Some("two"));
     }
 
     fn temp_store(key: u8) -> Store {

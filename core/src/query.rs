@@ -610,6 +610,46 @@ fn groups(node: &Node, not: bool) -> Result<Vec<Vec<Term>>> {
     })
 }
 
+fn localized(text: &str) -> String {
+    let mut quoted = false;
+    text.split_whitespace()
+        .map(|s| {
+            let inside = quoted;
+            if s.matches('"').count() % 2 == 1 {
+                quoted = !quoted;
+            }
+            if inside {
+                return s.to_owned();
+            }
+            let Some((field, value)) = s.split_once(':') else {
+                return s.to_owned();
+            };
+            match field.to_lowercase().as_str() {
+                "kimden" => format!("from:{value}"),
+                "kime" => format!("to:{value}"),
+                "konu" => format!("subject:{value}"),
+                "ek" => format!("filename:{value}"),
+                "klasör" | "klasor" => format!("in:{value}"),
+                "okunmamış" | "okunmamis" if value == "evet" => "is:unread".into(),
+                "boyut" if value.starts_with('>') => {
+                    format!("larger:{}", value[1..].trim_end_matches(['B', 'b']))
+                }
+                "boyut" if value.starts_with('<') => {
+                    format!("smaller:{}", value[1..].trim_end_matches(['B', 'b']))
+                }
+                "yıl" | "yil" => match value.parse::<i32>() {
+                    Ok(y) if (1000..9999).contains(&y) => {
+                        format!("after:{y}/01/01 before:{}/01/01", y + 1)
+                    }
+                    _ => s.into(),
+                },
+                _ => s.into(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl Query {
     /// What was typed, read with English dates (and the form `Display` writes).
     pub fn parse(text: &str) -> Result<Query> {
@@ -625,6 +665,7 @@ impl Query {
         if text.is_empty() || text.len() > MAX_LEN {
             bail!("Type something to search for.");
         }
+        let text = localized(&text);
         let tokens = tokens(&text);
         let mut at = 0;
         let mut query = Query::default();

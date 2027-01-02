@@ -30,3 +30,12 @@ microsoft-client-id.txt
 /core/target/
 /core/Cargo.lock
 /node_modules/
+
+# Local mail, attachment bundles, address books and rebuildable search files
+Arsiv/
+contacts.db*
+messages.db*
+mail.db*
+*.mime.zst*
+archive.json
+**/[0-9][0-9][0-9][0-9]/search/
