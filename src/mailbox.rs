@@ -3890,13 +3890,27 @@ impl Maille {
     /// again until the account changes or its counts are due (`listing::COUNT_EVERY`).
     /// Asked twice, for a server slower than the first wait.
     pub(super) fn recount_drafts_soon(&mut self, account: &str, cx: &mut Context<Self>) {
+        self.recount_drafts(account, false, cx);
+    }
+
+    pub(super) fn recount_drafts_after_save(&mut self, account: &str, cx: &mut Context<Self>) {
+        self.recount_drafts(account, true, cx);
+    }
+
+    fn recount_drafts(&mut self, account: &str, after_save: bool, cx: &mut Context<Self>) {
         let Some(client) = self.client_for(Some(account)) else {
             return;
         };
         if self.is_demo() {
             return;
         }
-        let db = self.db_of(account);
+        // The archive's completed Drafts listing can predate this save.
+        // Only use it to cap a stale count after deletion or sending.
+        let db = if after_save {
+            None
+        } else {
+            self.db_of(account)
+        };
         let account = account.to_string();
         cx.spawn(async move |this, cx| {
             for wait in DRAFTS_SETTLE {
@@ -4422,13 +4436,19 @@ impl Maille {
         let draft = listed
             .as_ref()
             .is_some_and(|row| crate::data::has_draft(row));
+        // Opening an unloaded row can use its cached body. An explicit reload
+        // of an already open conversation (e.g. after Send or Save draft) must
+        // reconcile with the server even if its listing has not changed yet.
+        let refresh = draft
+            || listed.as_ref().is_some_and(|row| row.loaded)
+            || self.on_its_way_to(&account, mail::thread_of_row(&id));
         let jmap = self.kind_of(&account) == Some(AccountKind::Jmap);
         let checker = client.clone();
         cx.spawn(async move |this, cx| {
             let thread_id = id.clone();
             let result = within(cx.background_executor(), move || {
                 let kept = || read_kept(db.as_deref(), listed.as_ref()?);
-                if !draft && let Some(row) = kept() {
+                if !refresh && let Some(row) = kept() {
                     return Ok(Opened::Kept(row));
                 }
                 // A draft just saved has a new message: asked for once more if not found.
@@ -4444,7 +4464,7 @@ impl Maille {
                 match fetched {
                     Ok(messages) => Ok(Opened::Fetched(messages)),
                     // Offline: the kept copy is better than nothing.
-                    Err(error) => match kept().filter(|_| draft) {
+                    Err(error) => match kept().filter(|_| refresh) {
                         Some(row) => Ok(Opened::Kept(row)),
                         None => Err(error),
                     },
@@ -5432,8 +5452,13 @@ impl Maille {
             self.more_failed.insert(view);
             return;
         }
+        let local_only = !from_top && self.warming_only();
         self.loading_more = true;
-        self.pause_fills(asked.iter().map(|(id, ..)| id.clone()).collect());
+        self.pause_fills(if local_only {
+            Vec::new()
+        } else {
+            asked.iter().map(|(id, ..)| id.clone()).collect()
+        });
         cx.notify();
         let generation = self.account_gen;
         let count = if from_top {
@@ -5467,6 +5492,7 @@ impl Maille {
                             count,
                             from.as_deref(),
                             messages,
+                            local_only,
                         )
                     });
                     async move {
@@ -5514,6 +5540,11 @@ impl Maille {
                     .map(|mail| this.thread_key(&mail))
                     .collect();
                 let first_error = kept::more_of_every(&mut list, &known, &mut pages, results);
+                if local_only && list.len() == before {
+                    this.warm_retry = Some((view, std::time::Instant::now()));
+                    cx.notify();
+                    return;
+                }
                 if from_top && list.len() == before && !pages.is_empty() {
                     this.more_failed.insert(view); // or it would ask without end
                 }
@@ -5573,14 +5604,17 @@ impl Maille {
     /// Warm a bounded working set, including the combined inbox. The account
     /// workers independently fetch the entire history even for unopened folders.
     pub(super) fn preload_mailbox(&self) -> bool {
-        if self.open_group.is_some()
+        if self
+            .warm_retry
+            .is_some_and(|(view, at)| view == self.mailbox && at.elapsed() < Duration::from_secs(3))
+            || self.open_group.is_some()
             || self.mailbox.base() == View::Search
             || self.is_demo()
             || self.loading_more
             || self.fetching()
             || self.more().is_none()
             || self.page_failures != 0
-            || self.mails.len() >= 1024
+            || self.mails.len() >= self.preload_rows
         {
             return false;
         }
@@ -5590,6 +5624,15 @@ impl Maille {
             });
         }
         self.more().and_then(|t| kept::as_kept(t)).is_some()
+    }
+
+    /// Speculative reads must not contend for IMAP connections or pause the archive.
+    pub(super) fn warming_only(&self) -> bool {
+        self.preload_mailbox()
+            && !self.near_list_end()
+            && !self.next_page_coming()
+            && self.selecting_all.is_none()
+            && !self.seeking_unread()
     }
 
     /// The next page is due: what is left below the list's view is less than a few of its
@@ -5602,7 +5645,11 @@ impl Maille {
         // Once the initial working set is present, stay ahead of fast wheel
         // and scrollbar movement without growing every open list indefinitely.
         let local = self.more().and_then(|token| kept::as_kept(token)).is_some();
-        page_due(left, height) || (height > 0. && local && left < 10. * height)
+        page_due(left, height)
+            || (height > 0.
+                && local
+                && from_screen(self.list_scroll.offset().y) < 0.
+                && left < 10. * height)
     }
 
     /// Whether the list has a height yet (it is laid out once drawn).
@@ -6033,12 +6080,24 @@ fn more_of_account(
     count: usize,
     from: Option<&str>,
     messages: bool,
+    local_only: bool,
 ) -> anyhow::Result<(kept::NextPage, bool)> {
     let kept = from.map_or(Some(None), |from| kept::as_kept(from).map(Some));
     if let (Some(db), Some(cursor)) = (db, kept)
         && maille_core::mailstore::stored_name(view, label_id).is_some()
     {
-        let mut page = kept::page_of(client, db, view, label_id, cursor, count, messages)?;
+        let mut page = if local_only {
+            kept::local_page(
+                db,
+                view,
+                label_id,
+                cursor,
+                count,
+                messages && client.lists_messages(),
+            )?
+        } else {
+            kept::page_of(client, db, view, label_id, cursor, count, messages)?
+        };
         screened_new(client, store, view, &mut page.rows, from.is_none());
         let refills = kept::refills(&page, messages);
         let rows = page

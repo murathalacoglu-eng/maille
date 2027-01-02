@@ -4457,6 +4457,7 @@ impl SettingsWindow {
                 let hover = t.hover;
                 let edit_for = account.id.clone();
                 let folder_for = (account.id.clone(), account.email.clone());
+                let archive_for = folder_for.clone();
                 let flip_for = account.id.clone();
                 // The last account on stays on: its switch is dimmed and says so.
                 let last_on = on && on_count < 2;
@@ -4545,6 +4546,49 @@ impl SettingsWindow {
                                         gpui::PromptLevel::Warning,
                                         &t!("settings-account-folder"),
                                         Some(&t!("settings-account-folder-missing")),
+                                        &[t!("settings-account-folder-ok").to_string().as_str()],
+                                        cx,
+                                    );
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(("account-archive", i))
+                            .debug_selector(move || format!("account-archive-{i}"))
+                            .role(Role::Button)
+                            .aria_description(account.email.clone())
+                            .stop(self.stops.get(("account-archive", i), cx), t)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(dp(30.))
+                            .rounded(dp(8.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .labelled_tip(t.dark, t!("settings-account-archive"), "")
+                            .child(icon("archive", 16., t.text3))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if !this
+                                    .owner
+                                    .read(cx)
+                                    .settings
+                                    .accounts
+                                    .iter()
+                                    .any(|a| a.id == archive_for.0 && a.email == archive_for.1)
+                                {
+                                    return;
+                                }
+                                if let Some(path) = super::account_folders::archive_path(
+                                    &archive_for.0,
+                                    &archive_for.1,
+                                ) {
+                                    cx.open_with_system(&path);
+                                } else {
+                                    let _ = window.prompt(
+                                        gpui::PromptLevel::Warning,
+                                        &t!("settings-account-archive"),
+                                        Some(&t!("settings-account-archive-missing")),
                                         &[t!("settings-account-folder-ok").to_string().as_str()],
                                         cx,
                                     );

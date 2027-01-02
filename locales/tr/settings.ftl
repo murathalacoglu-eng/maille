@@ -780,6 +780,8 @@ settings-account-shared-add = Ekle
 settings-account-shared-checking = Denetleniyor…
 settings-account-shared-remove = Paylaşılan posta kutusunu kaldır
 # The group title above the account's mail on this device.
+settings-account-archive = Aylık EML arşivini aç
+settings-account-archive-missing = Arşiv klasörü açılamadı.
 settings-account-folder = Hesap klasörünü aç
 settings-account-folder-missing = Bu hesabın yerel klasörüne henüz erişilemiyor. İlk eşitlemeden sonra tekrar deneyin.
 settings-account-folder-ok = Tamam

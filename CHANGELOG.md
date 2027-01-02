@@ -1,5 +1,12 @@
 # Maille değişiklikleri
 
+## 0.4.1
+
+- Tam iletiler artık her hesap için ayrı, yıl ve aya göre düzenlenmiş EML klasörlerinde saklanır. Ayarlar → Hesaplar üzerinden **Aylık EML arşivini aç** düğmesiyle erişebilirsiniz. Önceki sürümdeki kayıtlı özgün iletiler arka planda taşınır.
+- Önbelleğin temizlenmesi, hesabın kaldırılması veya sunucuda bir iletinin silinmesi tamamlanmış EML dosyalarını silmez. Arşivde kalan iletiler posta listesinden ve aramadan kalkabilir. Otomatik geri yükleme henüz yoktur. [Arşiv kapsamı ve kopya denetimi](docs/arsiv.md) sayfasında ayrıntılar bulunur.
+- Posta geçmişi listelenirken ilk iletilerin içerikleri de indirilir. Listeyi önden hazırlayan işlem diskte hazır olan satırları kullanır. Kayıtlı bir taslağın sayısı güncellenirken eski klasör sayısının öncelik alması düzeltildi.
+- Yeni sürümde tam iletiler kimliklerini içerik özetinden alır. Birden fazla etikette bulunan aynı tarihli, birebir aynı ileti tek dosyada tutulur. Hasarlı kopyalar yenisi alınırken ayrı tutulur.
+
 ## 0.4.0
 
 - Eklerin otomatik indirme sınırı Ayarlar → Genel bölümünden seçilir. Varsayılan 2 MB, diğer seçenekler Kapalı, 5 MB, 10 MB ve Tümü. Sınır dosya başına uygulanır. İletideki **Eki indir** veya **Tüm ekleri indir** düğmeleriyle büyük dosyalar da alınabilir. Birden fazla ek arasından seçim yapıldığında yalnızca seçilenler indirilir.

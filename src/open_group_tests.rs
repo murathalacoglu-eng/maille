@@ -17,13 +17,19 @@ const ANA: &str = "ana@example.com";
 /// A mailbox deeper than a page, with two from ana at the top.
 fn long(email: &str, id: &str) -> Arc<Fake> {
     let fake = Fake::new(email);
-    for n in 0..160 {
+    // Beyond a full 256-row local page, still younger than add_older.
+    for n in 0..460 {
         let address = if n < 2 {
             ANA.to_string()
         } else {
             format!("p{n}@example.org")
         };
-        let row = from(&format!("{id}{n}"), &address, &["INBOX"], (n + 1) * MINUTE);
+        let row = from(
+            &format!("{id}{n}"),
+            &address,
+            &["INBOX"],
+            (n + 1) * MINUTE / 3,
+        );
         fake.add(row);
     }
     fake
@@ -249,10 +255,18 @@ fn five_empty_pages_wait_for_a_scroll() {
     settle(cx);
     assert_eq!(shown(&maille, cx).len(), 2);
     assert_eq!(heading(&maille, cx), "2 or more");
-    let before = requests(&fake);
+    // The archive may still be fetching other messages. Observe the sender
+    // cursor, not the aggregate number of requests to the entire account.
+    let waiting = |cx: &mut gpui::VisualTestContext| {
+        maille.read_with(cx, |n, _| {
+            n.open_group_grows() && !n.more_older() && !n.loading_page()
+        })
+    };
+    assert!(waiting(cx));
     maille.update(cx, |_, cx| cx.notify());
     settle(cx);
-    assert_eq!(requests(&fake), before);
+    assert!(waiting(cx));
+    assert_eq!(shown(&maille, cx).len(), 2);
     scroll(&maille, cx);
     assert_eq!(shown(&maille, cx).len(), 6);
     assert_eq!(heading(&maille, cx), "6 conversations");

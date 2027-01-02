@@ -149,7 +149,6 @@ pub(super) fn root(path: &Path) -> PathBuf {
 
 pub(super) fn clear(path: &Path) {
     let _ = std::fs::remove_dir_all(root(path));
-    let _ = std::fs::remove_dir_all(path.with_file_name("originals"));
 }
 
 pub(super) fn sweep(db: &mut Connection, path: &Path) -> Result<bool> {
@@ -161,9 +160,7 @@ pub(super) fn sweep(db: &mut Connection, path: &Path) -> Result<bool> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(keys);
     for key in names {
-        let result = if let Some(name) = key.strip_suffix(".eml") {
-            originals::discard(path, name)
-        } else if valid(&key) {
+        let result = if valid(&key) {
             std::fs::remove_file(root(path).join(&key[..2]).join(format!("{key}.bin")))
         } else {
             Ok(())

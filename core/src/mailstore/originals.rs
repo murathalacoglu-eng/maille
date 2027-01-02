@@ -36,9 +36,8 @@ pub(super) fn install(db: &Connection) -> Result<()> {
         CREATE TRIGGER IF NOT EXISTS downloaded_archived AFTER INSERT ON originals BEGIN
           DELETE FROM downloaded_parts WHERE message=NEW.message;
         END;
-        CREATE TRIGGER IF NOT EXISTS original_removed AFTER DELETE ON originals BEGIN
-          INSERT OR IGNORE INTO discarded_parts VALUES(OLD.name || '.eml',unixepoch());
-        END;
+        DROP TRIGGER IF EXISTS original_removed;
+        CREATE INDEX IF NOT EXISTS eml_legacy ON originals(name) WHERE length(name)=32;
         CREATE TRIGGER IF NOT EXISTS original_needed AFTER INSERT ON contents
           WHEN EXISTS(SELECT 1 FROM eml_mode) BEGIN
           INSERT INTO eml_work(thread) VALUES(NEW.thread);
@@ -52,15 +51,56 @@ pub(super) fn install(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Keep durable originals outside the disposable account store. Folder aliases
+/// are a UI convenience only; a changed address must never relocate the data.
+pub fn archive_dir(store: &Path) -> PathBuf {
+    if let (Some(parent), Some(id)) = (store.parent(), store.file_name().and_then(|s| s.to_str()))
+        && (id == "store" || id.starts_with("store-"))
+    {
+        return parent.join("Arsiv").join(id);
+    }
+    store.join("Arsiv")
+}
+
+fn root(db: &Path) -> PathBuf {
+    if let Some(mail) = db.parent()
+        && mail.ends_with("mail")
+        && let Some(store) = mail.parent()
+    {
+        return archive_dir(store);
+    }
+    db.with_file_name("Arsiv")
+}
+
 fn file(path: &Path, name: &str) -> Option<PathBuf> {
-    if name.len() != 32 || !name.bytes().all(|v| v.is_ascii_hexdigit()) {
+    if !name.bytes().all(|v| v.is_ascii_hexdigit()) {
         return None;
     }
-    Some(
-        path.with_file_name("originals")
-            .join(&name[..2])
-            .join(format!("{name}.eml")),
-    )
+    if name.len() == 32 {
+        return Some(
+            path.with_file_name("originals")
+                .join(&name[..2])
+                .join(format!("{name}.eml")),
+        );
+    }
+    if name.len() != 78 || !name[..14].bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let month = if name.starts_with("0000") {
+        "Tarihsiz".to_string()
+    } else {
+        format!("{}-{}", &name[..4], &name[4..6])
+    };
+    Some(root(path).join(month).join(format!(
+        "{}-{}-{}_{}-{}-{}_{}.eml",
+        &name[..4],
+        &name[4..6],
+        &name[6..8],
+        &name[8..10],
+        &name[10..12],
+        &name[12..14],
+        &name[14..]
+    )))
 }
 
 fn hex_digest(digest: &[u8]) -> String {
@@ -74,25 +114,27 @@ fn hex_digest(digest: &[u8]) -> String {
 
 /// Prefer the EML as the HTML source when it renders identically. Never
 /// parse a huge attachment on each open just to recover a small HTML part.
-fn source(raw: &[u8], name: &str, html: Option<&str>, digest: &[u8]) -> Option<Vec<u8>> {
+fn source(raw: &[u8], name: &str, html: Option<&str>) -> Option<Vec<u8>> {
     let html = html?;
     if html.len() < 4096 || raw.len() > 4 * 1024 * 1024 || raw.len() > html.len().saturating_mul(4)
     {
         return None;
     }
     let parsed = crate::mime::archive_html(raw)?;
-    (parsed == html).then(|| format!("e{name}{}", hex_digest(digest)).into_bytes())
+    (parsed == html).then(|| format!("e{name}").into_bytes())
 }
 
 pub(super) fn is_source(key: &str) -> bool {
-    key.len() == 97 && key.starts_with('e') && key.bytes().all(|b| b.is_ascii_hexdigit())
+    matches!(key.len(), 79 | 97)
+        && key.starts_with('e')
+        && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub(super) fn load_html(path: &Path, key: &str) -> Option<Vec<u8>> {
     if !is_source(key) {
         return None;
     }
-    let path = file(path, &key[1..33])?;
+    let path = file(path, &key[1..if key.len() == 79 { 79 } else { 33 }])?;
     let mut bytes = Vec::new();
     use std::io::Read as _;
     std::fs::File::open(path)
@@ -100,30 +142,79 @@ pub(super) fn load_html(path: &Path, key: &str) -> Option<Vec<u8>> {
         .take(4 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    if hex_digest(&Sha256::digest(&bytes)) != key[33..] {
+    if hex_digest(&Sha256::digest(&bytes)) != key[key.len() - 64..] {
         return None;
     }
     Some(crate::mime::archive_html(&bytes)?.into_bytes())
 }
 
-pub(super) fn discard(path: &Path, key: &str) -> std::io::Result<()> {
-    if let Some(f) = file(path, key) {
-        std::fs::remove_file(f)?;
+// Date and hash come from the wire, never the time of download. This also
+// makes two labels of the same message converge on one physical file.
+fn publish(db: &Path, raw: &[u8], digest: &[u8], fallback: impl FnOnce() -> i64) -> Result<String> {
+    // Preserve the sender's calendar month, including midnight in a non-UTC zone.
+    let parsed =
+        mail_parser::MessageParser::default().parse_headers(&raw[..raw.len().min(128 * 1024)]);
+    let stamp = parsed
+        .as_ref()
+        .and_then(|m| m.date())
+        .filter(|d| d.is_valid() && d.year <= 9999)
+        .map(|d| {
+            format!(
+                "{:04}{:02}{:02}{:02}{:02}{:02}",
+                d.year, d.month, d.day, d.hour, d.minute, d.second
+            )
+        })
+        .or_else(|| {
+            let fallback_ms = fallback();
+            chrono::DateTime::from_timestamp_millis(fallback_ms)
+                .filter(|_| fallback_ms != 0)
+                .map(|d| d.format("%Y%m%d%H%M%S").to_string())
+                .filter(|s| s.len() == 14 && s.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .unwrap_or_else(|| "00000000000000".into());
+    let name = format!("{stamp}{}", hex_digest(digest));
+    let path = file(db, &name).context("invalid archive name")?;
+    if path.try_exists()? {
+        let mut input = std::fs::File::open(&path)?;
+        let mut check = Sha256::new();
+        if input.metadata()?.len() == raw.len() as u64 {
+            use std::io::Read as _;
+            let mut buf = [0u8; 16384];
+            loop {
+                let n = input.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                check.update(&buf[..n]);
+            }
+            if check.finalize().as_slice() == digest {
+                return Ok(name);
+            }
+        }
+        drop(input);
+        std::fs::rename(
+            &path,
+            path.with_extension(format!("{}.damaged", mail::random_hex(8)?)),
+        )?;
     }
-    Ok(())
+    restrict_archive(db)?;
+    Ok(publish_file(name, path, raw)?.0)
 }
 
-fn publish(path: &Path, raw: &[u8]) -> Result<(String, PathBuf)> {
-    let name = mail::random_hex(16)?;
-    let path = file(path, &name).context("invalid archive name")?;
-    publish_file(name, path, raw)
+fn restrict_archive(db: &Path) -> Result<()> {
+    let dir = root(db);
+    if !dir.is_dir() {
+        std::fs::create_dir_all(&dir)?;
+        restrict(&dir, 0o700);
+    }
+    Ok(())
 }
 
 fn publish_file(name: String, path: PathBuf, raw: &[u8]) -> Result<(String, PathBuf)> {
     let folder = path.parent().context("missing archive folder")?;
     std::fs::create_dir_all(folder)?;
     restrict(folder, 0o700);
-    let temp = path.with_extension("tmp");
+    let temp = path.with_extension(format!("{}.tmp", mail::random_hex(8)?));
     let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -142,53 +233,41 @@ fn publish_file(name: String, path: PathBuf, raw: &[u8]) -> Result<(String, Path
     Ok((name, path))
 }
 
-/// Uncommitted files are dropped with their batch, including when the row
-/// changed or the writer rolled back. Only link bytes from an exact wire fetch.
+/// Published files survive index rollbacks and remote deletion. Only the
+/// transient file is owned by the writer, never the content-addressed EML.
 pub(super) struct Prepared {
     key: String,
     name: String,
-    path: PathBuf,
     digest: Vec<u8>,
     extra: String,
     pub(super) html_source: Option<Vec<u8>>,
-    linked: Cell<bool>,
-    committed: Cell<bool>,
 }
 
 impl Prepared {
     pub(super) fn new(
         db: &MailStore,
         key: String,
+        date_ms: i64,
         bytes: &[u8],
         html: Option<&str>,
     ) -> Result<Self> {
         let digest = Sha256::digest(bytes).to_vec();
         let extra = crate::mime::attachment_text(bytes);
-        let (name, path) = publish(&db.path, bytes)?;
+        let name = publish(&db.path, bytes, &digest, || date_ms)?;
         Ok(Self {
-            html_source: source(bytes, &name, html, &digest),
+            html_source: source(bytes, &name, html),
             key,
             name,
-            path,
             digest,
             extra,
-            linked: Cell::new(false),
-            committed: Cell::new(false),
         })
-    }
-
-    pub(super) fn finish(&self, success: bool) {
-        self.committed.set(success && self.linked.get());
-        self.linked.set(false);
     }
 }
 
-impl Drop for Prepared {
-    fn drop(&mut self) {
-        if !self.committed.get() {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
+pub(super) fn date(content: &Content, key: &str) -> i64 {
+    headers(content)
+        .find(|h| h.key == key)
+        .map_or(0, |h| h.date_ms)
 }
 
 fn headers(content: &Content) -> impl Iterator<Item = &crate::listing::Header> {
@@ -241,7 +320,6 @@ pub(super) fn link_batch(
             VALUES (?1,?2,?3,?4,?5)",
             params![thread, item.key, item.name, item.digest, item.extra],
         )? != 0;
-        item.linked.set(linked);
         extra |= linked && !item.extra.is_empty();
     }
     let saved: i64 = tx.query_row(
@@ -284,6 +362,72 @@ pub(super) fn room(_: &Path) -> bool {
 }
 
 impl MailStore {
+    /// Migrate a bounded batch without holding SQLite locks during file I/O.
+    /// Both names remain readable until commit. Never unlink an unverified file.
+    pub(super) fn migrate_originals(&self, cursor: &mut String) -> Result<bool> {
+        let batch = self.read(|db| {
+            let mut q = db.prepare_cached(
+                "SELECT thread,message,name,digest FROM originals
+                WHERE length(name)=32 AND name>?1 ORDER BY name LIMIT 12",
+            )?;
+            Ok(q.query_map([cursor.as_str()], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Vec<u8>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+        })?;
+        let more = batch.len() == 12;
+        let mut ready = Vec::new();
+        for (thread, message, old, digest) in batch {
+            *cursor = old.clone();
+            let Some(path) = file(&self.path, &old) else {
+                continue;
+            };
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if Sha256::digest(&bytes).as_slice() != digest.as_slice() {
+                continue;
+            }
+            let name = publish(&self.path, &bytes, &digest, || {
+                self.read(|db| {
+                    Ok(db.query_row(
+                        "SELECT data FROM loaded_contents WHERE thread=?1",
+                        [thread],
+                        |row| row.get::<_, Vec<u8>>(0),
+                    )?)
+                })
+                .ok()
+                .and_then(|data| serde_json::from_slice::<Content>(&data).ok())
+                .map_or(0, |content| date(&content, &message))
+            })?;
+            ready.push((thread, message, old, digest, name, path));
+        }
+        if !ready.is_empty() {
+            let obsolete=self.write(move|tx|{
+                let mut done=Vec::new();
+                for (thread,message,old,digest,name,path) in ready {
+                    if tx.execute("UPDATE originals SET name=?1 WHERE thread=?2 AND message=?3 AND name=?4 AND digest=?5",
+                        params![name,thread,message,old,digest])?!=0 {
+                        let src=format!("e{old}{}",hex_digest(&digest));
+                        tx.execute("UPDATE contents SET html=?1 WHERE thread=?2 AND html=?3",
+                            params![format!("e{name}").as_bytes(),thread,src.as_bytes()])?;
+                        done.push(path);
+                    }
+                }
+                Ok(done)
+            })?;
+            for path in obsolete {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        Ok(more)
+    }
+
     pub fn set_attachment_limit(&self, bytes: u64) {
         self.attachment_limit.store(bytes, Ordering::SeqCst);
         self.write_soon(move |tx| {
@@ -459,7 +603,7 @@ impl MailStore {
         self.write_soon(move |tx| {
             if tx.execute(
                 "DELETE FROM contents WHERE thread=?1 AND typeof(html)='blob'
-                AND substr(CAST(html AS TEXT),1,33)='e'||?2",
+                AND substr(CAST(html AS TEXT),1,1+length(?2))='e'||?2",
                 params![thread, name],
             )? != 0
             {
@@ -609,8 +753,9 @@ impl MailStore {
         } else {
             None
         };
-        let (name, path) = publish(&self.path, &raw)?;
-        let projected = source(&raw, &name, html.as_deref(), &digest);
+        let date_ms = content.as_ref().map_or(0, |c| date(c, &key));
+        let name = publish(&self.path, &raw, &digest, || date_ms)?;
+        let projected = source(&raw, &name, html.as_deref());
         let result = self.write(move |tx| {
             let added = tx.execute(
                 "INSERT OR IGNORE INTO originals(thread, message, name, digest, extra)
@@ -634,9 +779,6 @@ impl MailStore {
             }
             Ok(added != 0)
         });
-        if !matches!(result, Ok(true)) {
-            let _ = std::fs::remove_file(path);
-        }
         result?;
         Ok(true)
     }
@@ -657,4 +799,38 @@ pub(super) fn append(tx: &Transaction, rowid: i64, text: &mut String) -> Result<
         text.push_str(row.get_ref(0)?.as_str()?);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn archive_month_is_the_messages_own_and_files_are_idempotent() {
+        let db = MailStore::temp();
+        let raw = b"Date: Sun, 1 Feb 2026 00:01:02 +0300\r\nSubject: ../bad\r\n\r\nbody";
+        let digest = Sha256::digest(raw);
+        let name = publish(db.path(), raw, &digest, || 0).unwrap();
+        let path = file(db.path(), &name).unwrap();
+        assert!(path.parent().unwrap().ends_with("2026-02"));
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("2026-02-01_00-01-02_")
+        );
+        assert_eq!(publish(db.path(), raw, &digest, || 1).unwrap(), name);
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+        assert!(file(db.path(), "../../test").is_none());
+        assert_eq!(
+            root(Path::new("data/store-123/mail/mail.db")),
+            Path::new("data/Arsiv/store-123")
+        );
+        db.close();
+        std::fs::remove_dir_all(db.path().parent().unwrap()).unwrap();
+    }
 }

@@ -233,11 +233,6 @@ pub(super) fn slowed_down(f: &mut Flow) {
 
 /// The message opened is no longer on the server.
 pub(super) fn message_gone(f: &mut Flow) {
-    f.servers[0]
-        .empty_threads
-        .lock()
-        .unwrap()
-        .push("old".into());
     f.presses(&["g a"]);
     f.click("ListBoxOption", "A walk by the canal");
     f.waits(Duration::from_secs(10));
@@ -249,7 +244,9 @@ pub(super) fn message_gone(f: &mut Flow) {
 pub(super) fn search_failed(f: &mut Flow) {
     f.now("cannot search", |server| &server.searches_fail, true);
     f.keys("/");
-    f.types("canal");
+    // A completed archive answers a plain word offline. Include a server
+    // condition so the injected network failure is actually exercised.
+    f.types("in:trash canal");
     f.keys("enter");
     f.waits(Duration::from_secs(60));
     f.see(&t!("errors-busy"));

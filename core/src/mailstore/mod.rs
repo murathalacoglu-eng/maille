@@ -30,6 +30,7 @@ mod lists;
 mod near;
 mod network;
 mod originals;
+pub use originals::archive_dir;
 mod overlap;
 mod parts;
 

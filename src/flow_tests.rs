@@ -1037,6 +1037,11 @@ impl Flow {
         if on != On::Empty {
             mail(&first);
         }
+        // The desktop can cache this message before the user opens All Mail.
+        // Simulate a list entry whose body has already gone on the server.
+        if name == "message_gone" {
+            first.empty_threads.lock().unwrap().push("old".into());
+        }
         if on == On::Long {
             for thread in first.threads.lock().unwrap().iter_mut() {
                 thread.sender +=
@@ -1487,6 +1492,11 @@ impl Flow {
         drop(threads);
         server.changes.lock().unwrap().threads.push(thread.into());
         server.changed.store(true, SeqCst);
+        // Ask for the just-injected change explicitly. Background archive
+        // work must not decide when this test observes the new draft.
+        self.maille
+            .update(&mut self.cx, |n, cx| n.refresh(cx))
+            .expect("the app");
         wait(&mut self.cx, Duration::from_secs(120));
         self.step("A reply is left in Drafts".into(), from);
     }

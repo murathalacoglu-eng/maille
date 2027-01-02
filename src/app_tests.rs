@@ -4749,6 +4749,8 @@ fn a_trashed_thread_the_store_does_not_have_keeps_its_text_for_trash(
     fake.add(Fake::thread("t2", &["INBOX"], 2_000));
     let (_one, maille, cx) = signed_in(app, fake);
     maille.update(cx, |maille, _| {
+        // Explicitly use a finite window. Everything keeps both 1970 rows.
+        maille.settings.keep_mail = maille_core::mailstore::Window::OneYear;
         for m in &mut maille.mails {
             m.row.html = Some("<p>a long email</p>".into());
             m.row.loaded = true;

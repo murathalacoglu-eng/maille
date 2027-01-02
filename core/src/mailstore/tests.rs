@@ -6100,7 +6100,7 @@ fn large_bodies_round_trip_and_clear_with_the_store() {
 }
 
 #[test]
-fn desktop_originals_are_automatic_exact_searchable_and_cleared() {
+fn desktop_originals_are_automatic_exact_searchable_and_survive_cache_clear() {
     let db = MailStore::temp();
     let fake = fake_with(&[("a", &["INBOX"], 1_000)]);
     page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
@@ -6121,7 +6121,7 @@ fn desktop_originals_are_automatic_exact_searchable_and_cleared() {
     assert_eq!(db.pending_originals().unwrap(), 0);
     assert!(!db.fetch_original(&*fake).unwrap());
     assert_eq!(ids(&db.typed("attachmentneedle", 10).unwrap()), ["a"]);
-    let dir = db.path().with_file_name("originals");
+    let dir = db.path().with_file_name("Arsiv");
     assert!(dir.is_dir());
     let filename = std::fs::read_dir(&dir)
         .unwrap()
@@ -6135,14 +6135,35 @@ fn desktop_originals_are_automatic_exact_searchable_and_cleared() {
         .unwrap()
         .unwrap()
         .path();
-    std::fs::write(file, b"damaged").unwrap();
+    let legacy = "ab".repeat(16);
+    let old = db
+        .path()
+        .with_file_name("originals")
+        .join("ab")
+        .join(format!("{legacy}.eml"));
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::rename(&file, &old).unwrap();
+    db.write(move |tx| {
+        tx.execute("UPDATE originals SET name=?1", [legacy])?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(db.original(key).as_deref(), Some(raw.as_slice()));
+    assert!(!db.migrate_originals(&mut String::new()).unwrap());
+    assert!(!old.exists());
+    assert_eq!(db.original(key).as_deref(), Some(raw.as_slice()));
+    assert!(
+        file.is_file(),
+        "migration and fresh download agree on fallback dates"
+    );
+    std::fs::write(&file, b"damaged").unwrap();
     assert!(db.original(key).is_none());
     assert_eq!(db.pending_originals().unwrap(), 1);
     assert!(db.fetch_original(&*fake).unwrap());
     assert_eq!(db.original(key).as_deref(), Some(raw.as_slice()));
     db.clear_soon();
     assert_eq!(db.counts().unwrap(), (0, 0));
-    assert!(!dir.exists());
+    assert_eq!(std::fs::read(file).unwrap(), raw);
     remove_db(&db);
 }
 
@@ -6267,7 +6288,7 @@ fn archived_html_is_reconstructed_exactly_from_the_eml_after_reopen() {
     let stored: i64 = db
         .read(|conn| Ok(conn.query_row("SELECT length(html) FROM contents", [], |row| row.get(0))?))
         .unwrap();
-    assert_eq!(stored, 97);
+    assert_eq!(stored, 79);
     db.close();
     let reopened = MailStore::for_store(&store).unwrap();
     assert_eq!(

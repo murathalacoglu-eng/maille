@@ -233,6 +233,30 @@ pub(super) fn page_of(
     }
 }
 
+/// Read-ahead must never extend a server cursor. At the local edge keep it
+/// intact so a real scroll can still ask the provider for the next page.
+pub(super) fn local_page(
+    db: &MailStore,
+    view: View,
+    label: Option<&str>,
+    cursor: Option<&str>,
+    count: usize,
+    messages: bool,
+) -> anyhow::Result<mailstore::Page> {
+    let p = db.page_of(view, label, cursor, count, messages)?;
+    let next = if p.rows.is_empty() {
+        cursor.map(str::to_owned)
+    } else {
+        p.cursor
+    };
+    Ok(mailstore::Page {
+        rows: p.rows,
+        cursor: next,
+        more: !p.end,
+        fetched: false,
+    })
+}
+
 /// The most rows the store reads at once (`mailstore::page`).
 const MOST_AT_ONCE: usize = 500;
 
@@ -374,7 +398,9 @@ pub(super) fn fill_hint(progress: &mailstore::Progress) -> Option<String> {
             .to_string(),
         );
     }
-    if progress.originals_pending > 0 {
+    // A few opened messages may already be queued while the rest of the
+    // account is still being counted. That queue is not the remaining total.
+    if listed(progress) && progress.originals_pending > 0 {
         return Some(
             t!(
                 "app-kept-originals",
@@ -1755,8 +1781,13 @@ impl Maille {
         let Some(client) = self.connection.clone() else {
             return false;
         };
+        let local_only = self.warming_only();
         self.loading_more = true;
-        self.pause_fills(vec![self.account_id.clone()]);
+        self.pause_fills(if local_only {
+            Vec::new()
+        } else {
+            vec![self.account_id.clone()]
+        });
         cx.notify();
         let jmap = self.kind_of(&self.account_id) == Some(AccountKind::Jmap);
         let messages = self.messages_in(view);
@@ -1765,6 +1796,16 @@ impl Maille {
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), move || {
                 let mut page = crate::checking::interactive_if(jmap, || {
+                    if local_only {
+                        return local_page(
+                            &db,
+                            view,
+                            label.as_deref(),
+                            Some(&cursor),
+                            KEPT_PAGE,
+                            messages && client.lists_messages(),
+                        );
+                    }
                     page_of(
                         &*client,
                         &db,
@@ -1807,6 +1848,11 @@ impl Maille {
                 }
                 if this.next_pages.get(&view) != Some(&token) {
                     cx.notify(); // drawing asks again, from where the next page starts now
+                    return;
+                }
+                if local_only && !matches!(&result, Ok((rows, _, _)) if !rows.is_empty()) {
+                    this.warm_retry = Some((view, std::time::Instant::now()));
+                    cx.notify();
                     return;
                 }
                 match result {
@@ -2452,6 +2498,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn speculative_listing_stops_at_the_local_edge_until_a_real_scroll() {
+        use maille_core::testing::Fake;
+        let fake = Fake::new("me@example.com");
+        let now = chrono::Utc::now().timestamp_millis();
+        for n in 0..600 {
+            fake.add(Fake::thread(&format!("t{n}"), &["INBOX"], now - n * 60_000));
+        }
+        let db = MailStore::temp();
+        let first = mailstore::page(&*fake, &db, View::Inbox, None, None, 30).unwrap();
+        assert!(first.more);
+        let before = fake.requests.load(std::sync::atomic::Ordering::SeqCst);
+        let mut cursor = first.cursor;
+        for _ in 0..10 {
+            let page = local_page(&db, View::Inbox, None, cursor.as_deref(), 128, false).unwrap();
+            assert!(!page.fetched && page.more);
+            if page.rows.is_empty() {
+                assert_eq!(cursor, page.cursor);
+                break;
+            }
+            cursor = page.cursor;
+        }
+        assert_eq!(
+            before,
+            fake.requests.load(std::sync::atomic::Ordering::SeqCst)
+        );
+        let next = mailstore::page(&*fake, &db, View::Inbox, None, cursor.as_deref(), 30).unwrap();
+        assert!(next.fetched && !next.rows.is_empty());
+    }
+
+    #[test]
     fn a_search_of_kept_mail_fills_its_page_past_newer_trash() {
         use maille_core::testing::Fake;
         let fake = Fake::new("me@example.com");
@@ -2583,6 +2659,13 @@ mod tests {
             Some("Counting mail: 4,120 conversations so far")
         );
         assert_eq!(fill_fraction(&filling), None);
+        let partly_open = mailstore::Progress {
+            threads: 4120,
+            running: true,
+            originals_pending: 4,
+            ..Default::default()
+        };
+        assert_eq!(fill_hint(&partly_open), fill_hint(&filling));
         // With conversations off, the messages one by one are listed next: how many so
         // far, with no share yet (nothing is done, though every conversation is).
         let listing = mailstore::Progress {

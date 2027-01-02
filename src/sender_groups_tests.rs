@@ -583,9 +583,19 @@ fn mail_back_from_a_snooze_is_in_its_group_again() {
 }
 
 /// A mailbox deeper than a page: `news@linear.app` wrote its newest conversation and its 39
-/// oldest, with 160 from others between. All of them kept on this Mac.
+/// oldest, with 460 from others between. All of them kept on this Mac.
 pub(super) fn deep(email: &str, id: &str) -> Arc<Fake> {
     let fake = Fake::new(email);
+    // Keep the last 39 messages beyond a complete local page. Retain the
+    // original sender IDs used in navigation and group-action assertions.
+    for extra in 0..300 {
+        fake.add(from(
+            &format!("{id}extra{extra}"),
+            &format!("extra{extra}@example.org"),
+            &["INBOX"],
+            161 * MINUTE + extra + 1,
+        ));
+    }
     for n in 0..200 {
         let (id, address) = if n == 0 || n > 160 {
             (format!("{id}news{n}"), "news@linear.app".to_string())
@@ -610,6 +620,9 @@ pub(super) fn settle(cx: &mut gpui::VisualTestContext) {
 
 /// Once the older mail of these mailboxes is downloaded, in every account.
 pub(super) fn all_kept(maille: &Entity<Maille>, cx: &mut gpui::VisualTestContext, views: &[View]) {
+    // Exercise grouping across the memory/disk boundary even on small fixtures.
+    // The background job still has to fetch every row.
+    maille.update(cx, |n, _| n.preload_rows = 90);
     settle(cx);
     maille.read_with(cx, |maille, _| {
         for (account, db) in &maille.dbs {
@@ -643,7 +656,7 @@ fn a_group_has_all_its_kept_conversations_not_only_the_loaded() {
     let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
     all_kept(&maille, cx, &[View::Inbox]);
     let before = loaded(&maille, cx);
-    assert!(before < 160, "{before} loaded");
+    assert!(before < 460, "{before} loaded");
     group(&maille, cx, true);
     settle(cx);
     assert_eq!(shown(&maille, cx)[0], "news@linear.app ×40");
@@ -677,14 +690,14 @@ fn a_page_that_brings_a_groups_conversations_lists_none_twice() {
         settle(cx);
         let now = loaded(&maille, cx);
         assert_eq!(shown(&maille, cx)[0], "news@linear.app ×40", "{now} loaded");
-        if now == 200 {
+        if now == 500 {
             break;
         }
         assert!(now > before, "stuck at {now}");
         before = now;
     }
-    assert_eq!(rows(&maille, cx).len(), 200);
-    assert_eq!(shown(&maille, cx).len(), 161);
+    assert_eq!(rows(&maille, cx).len(), 500);
+    assert_eq!(shown(&maille, cx).len(), 461);
 }
 
 #[test]

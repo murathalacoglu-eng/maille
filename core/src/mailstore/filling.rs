@@ -62,8 +62,10 @@ impl Read {
                     } else {
                         None
                     };
-                    self.originals
-                        .push(super::originals::Prepared::new(db, key, &bytes, html)?);
+                    let date_ms = super::originals::date(&self.content, &key);
+                    self.originals.push(super::originals::Prepared::new(
+                        db, key, date_ms, &bytes, html,
+                    )?);
                 }
             }
         }
@@ -133,18 +135,12 @@ fn keep(connection: &mut Connection, read: &[Read]) -> Result<usize> {
     let together = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         in_transaction(connection, |tx| put_reads(tx, read))
     }));
-    for file in read.iter().flat_map(|r| &r.originals) {
-        file.finish(matches!(together, Ok(Ok(_))));
-    }
     if let Ok(Ok(kept)) = together {
         return Ok(kept);
     }
     let mut kept = 0;
     for read in read {
         let result = in_transaction(connection, |tx| put_reads(tx, std::slice::from_ref(read)));
-        for file in &read.originals {
-            file.finish(result.is_ok());
-        }
         kept += result?;
     }
     Ok(kept)

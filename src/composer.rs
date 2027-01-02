@@ -4650,7 +4650,7 @@ impl Maille {
         }
         if refresh {
             self.drafts_changed(&now_from, cx);
-            self.recount_drafts_soon(&now_from, cx);
+            self.recount_drafts_after_save(&now_from, cx);
         }
         // The row was open while it saved, so its content was not asked for: now it is.
         if let Some(id) = row
@@ -5033,7 +5033,7 @@ impl Maille {
                 if !self.in_drafts() {
                     self.drafts_changed(&account, cx);
                 }
-                self.recount_drafts_soon(&account, cx);
+                self.recount_drafts_after_save(&account, cx);
             }
             // A draft from Drafts, its edits saved as typing paused: its row there still
             // has what it had when it was opened. Brought up to date, and read again.

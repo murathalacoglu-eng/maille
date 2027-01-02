@@ -377,7 +377,7 @@ impl Did {
 fn step(client: &mail::Client, db: &MailStore, passed: &mut Passed) -> Result<Did> {
     let now = db.fill_listed()?;
     if now.listed && now.messages_listed {
-        return keep_messages(client, db, passed);
+        return keep_messages(client, db, passed, false);
     }
     note_done(client, db)?;
     // The conversations first, then the messages.
@@ -486,12 +486,26 @@ fn read_inbox_again(client: &mail::Client, db: &MailStore) -> Result<Step> {
 /// thread that changed while its messages were on their way is left for a later step; one
 /// whose messages cannot be had joins `passed`. Once none is left, what is kept is settled,
 /// then `Done`.
-fn keep_messages(client: &mail::Client, db: &MailStore, passed: &mut Passed) -> Result<Did> {
-    let step = client.fill_threads().max(1);
+fn keep_messages(
+    client: &mail::Client,
+    db: &MailStore,
+    passed: &mut Passed,
+    early: bool,
+) -> Result<Did> {
+    let step = if early {
+        // Reserve most requests for listing when a provider returns short pages.
+        let share = client.fill_page().div_ceil(25).clamp(1, 16);
+        client.fill_threads().clamp(1, share)
+    } else {
+        client.fill_threads().max(1)
+    };
     let mut wanted = db.wanted(passed.len() + step)?;
     wanted.retain(|id| !passed.contains_key(id));
     wanted.truncate(step);
     if wanted.is_empty() {
+        if early {
+            return Ok(Did::kept());
+        }
         return Ok(Did::of(finish(client, db)?));
     }
     note_done(client, db)?;
@@ -503,7 +517,8 @@ fn keep_messages(client: &mail::Client, db: &MailStore, passed: &mut Passed) -> 
     let all_passed = kept.passed.len() == wanted.len();
     passed.extend(kept.passed);
     // The last ones there were: done now, not after another wait.
-    if all_passed
+    if !early
+        && all_passed
         && db
             .wanted(passed.len() + 1)?
             .iter()
@@ -1027,6 +1042,9 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
     };
     let mut waits = Waits::new(manner, pace);
     let mut archiving = false;
+    let mut early_due = true;
+    let mut migrating = archive;
+    let mut cursor = String::new();
     let mut passed = Passed::new();
     // How often those of a folder numbered anew were asked for again.
     let mut rounds = 0;
@@ -1102,7 +1120,34 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
             looks = RIGHT_TRIES;
         }
         let overlaps = downloads && folders.finished && waits.eager(started);
-        let step = if archiving {
+        if migrating {
+            migrating = db.migrate_originals(&mut cursor).unwrap_or_else(|_| {
+                eprintln!("maille: older mail: archive migration will retry next run");
+                false
+            });
+        }
+        // A very large mailbox can take many minutes to enumerate. Alternate
+        // a small batch of the newest bodies with each page, including folders.
+        let early = archive
+            && !archiving
+            && (!downloads || !folders.finished)
+            && early_due
+            && db.wanted(1).is_ok_and(|rows| !rows.is_empty());
+        early_due = !early;
+        let step = if early {
+            crate::quota::background_unless(&shared.hold, || {
+                let did = keep_messages(client, db, &mut passed, true)?;
+                // IMAP normally supplies the wire bytes in the same fetch. REST
+                // providers need a separate request; begin before the last page.
+                if did.moved
+                    && let Err(error) = db.fetch_original(client)
+                    && self::waits(&error)
+                {
+                    return Err(error);
+                }
+                Ok(did)
+            })
+        } else if archiving {
             Ok(Did::of(Step::Done))
         } else if downloads && !folders.finished {
             crate::quota::background_unless(&shared.hold, || folders.advance(client, db))
@@ -1150,7 +1195,7 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
                 archiving = true;
                 crate::quota::background_unless(&shared.hold, || db.fetch_original(client))
                     .and_then(|more| {
-                        if more {
+                        if more || migrating {
                             return Ok(Did::kept());
                         }
                         if db.pending_originals()? > 0 {
@@ -1447,4 +1492,32 @@ mod tests {
         // Waiting on the account's own requests is no failure to show.
         assert_eq!(of(mail::Busy.into()), None);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn early_download_keeps_listing_open_without_a_scroll() {
+    use crate::testing::Fake;
+    let db = MailStore::temp();
+    db.set_window(super::Window::Everything).unwrap();
+    let fake = Fake::new("test@example.org");
+    for i in 0..12 {
+        fake.add(Fake::thread(
+            &format!("m{i}"),
+            &["INBOX"],
+            1_700_000_000_000 + i,
+        ));
+    }
+    fake.fill_page.store(4, Ordering::SeqCst);
+    db.start_archive(false);
+    let mut passed = Passed::new();
+    step(&*fake, &db, &mut passed).unwrap();
+    assert!(!db.fill_listed().unwrap().listed);
+    let before = db.wanted(20).unwrap();
+    assert!(!before.is_empty());
+    keep_messages(&*fake, &db, &mut passed, true).unwrap();
+    assert!(db.wanted(20).unwrap().len() < before.len());
+    assert!(!db.fill_listed().unwrap().listed);
+    db.close();
+    std::fs::remove_dir_all(db.path().parent().unwrap()).unwrap();
 }

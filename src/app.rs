@@ -2030,6 +2030,9 @@ pub struct Maille {
     /// for the reader to draw (`with_held`). Its row has no content until that is read.
     held: Option<Mail>,
     loading_more: bool,
+    /// Throttle speculative local reads while waiting for the archive worker.
+    preload_rows: usize,
+    warm_retry: Option<(View, std::time::Instant)>,
     /// The accounts whose mail that page is of: their fills wait (`pause_fills`).
     loading_from: Vec<String>,
     /// Threads moved out of the inbox to a label, so Undo can take the label off again.
@@ -3076,6 +3079,8 @@ impl Maille {
             body_why: HashMap::new(),
             held: None,
             loading_more: false,
+            preload_rows: 1024,
+            warm_retry: None,
             loading_from: Vec::new(),
             moved: HashMap::new(),
             moved_part: HashMap::new(),

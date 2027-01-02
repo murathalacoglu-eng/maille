@@ -104,6 +104,24 @@ pub(super) fn open_path(id: &str, email: &str) -> Option<PathBuf> {
     Some(named(&target, email).unwrap_or(target))
 }
 
+pub(super) fn archive_path(id: &str, email: &str) -> Option<PathBuf> {
+    let store = crate::store::account_dir(id).ok()?;
+    if !plain_dir(&store) {
+        return None;
+    }
+    let path = maille_core::mailstore::archive_dir(&store);
+    let parent = path.parent()?;
+    for dir in [parent, path.as_path()] {
+        if !dir.exists() {
+            let _ = fs::create_dir(dir);
+        }
+        if !plain_dir(dir) {
+            return None;
+        }
+    }
+    Some(named(&path, email).unwrap_or(path))
+}
+
 type Accounts = Vec<(String, String)>;
 // Only the account list matters. Avoid touching disk on every settings change.
 // One worker serializes updates and skips superseded lists.
@@ -139,6 +157,7 @@ pub(super) fn refresh(accounts: &[AccountRef], cx: &mut gpui::App) {
                     // A newly added account can still be connecting. This makes
                     // a link only; the store creates its own directory on first use.
                     let _ = named(&path, email);
+                    let _ = archive_path(id, email);
                 }
             }
             *before = now;
