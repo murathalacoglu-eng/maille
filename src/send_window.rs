@@ -374,7 +374,12 @@ impl SendWindow {
     /// The user's answer, long enough after the window opened.
     #[cfg(test)]
     pub(super) fn answer(&mut self, did: Did, cx: &mut Context<Self>) {
-        self.did(Did::Send, cx); // too soon: nothing
+        // A test may have typed an entire draft before answering. Anchor
+        // the premature press to a fresh opening, not elapsed machine time.
+        let before = self.answered;
+        self.opened = Instant::now();
+        self.did(Did::Send, cx);
+        assert_eq!(self.answered, before, "a premature press must be ignored");
         self.settle();
         self.did(did, cx);
     }

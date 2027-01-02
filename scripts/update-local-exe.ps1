@@ -1,8 +1,10 @@
 # Replace only the installed desktop binary. No installer, registry edits or profile changes.
-# Run after cargo build --release --bin maille and a normal exit from Maille.
+# Run after cargo build --release --bin maille. With -NextLaunch the current
+# process may finish normally using its original file, renamed to a backup.
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string] $InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Maille')
+    [string] $InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Maille'),
+    [switch] $NextLaunch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +25,8 @@ $expected = (Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
 $old = (Get-FileHash -LiteralPath $current.FullName -Algorithm SHA256).Hash
 if ($expected -eq $old) { Write-Output 'Maille is already up to date.'; return }
 if (-not $PSCmdlet.ShouldProcess($current.FullName, "Update to Maille $($Matches[1])")) { return }
-if (Get-Process -Name maille -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $current.FullName }) {
+$running = Get-Process -Name maille -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $current.FullName }
+if ($running -and -not $NextLaunch) {
     throw 'Exit Maille normally before replacing the installed EXE.'
 }
 
@@ -35,13 +38,30 @@ try {
     if ((Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash -ne $expected) {
         throw 'Staged EXE failed verification.'
     }
-    [System.IO.File]::Replace($stage, $current.FullName, $backup)
+    if ($running) {
+        # An in-use Windows image cannot be overwritten. Never modify its
+        # bytes, terminate the process, or remove a previous rollback file.
+        $backup = Join-Path $current.DirectoryName ("maille-" + $old.Substring(0,16) + ".bak")
+        if (Test-Path -LiteralPath $backup) { throw 'Backup name already in use.' }
+        [System.IO.File]::Move($current.FullName, $backup)
+        try {
+            [System.IO.File]::Move($stage, $current.FullName)
+        } catch {
+            if (-not (Test-Path -LiteralPath $current.FullName)) {
+                [System.IO.File]::Move($backup, $current.FullName)
+            }
+            throw
+        }
+    } else {
+        [System.IO.File]::Replace($stage, $current.FullName, $backup)
+    }
     if ((Get-FileHash -LiteralPath $current.FullName -Algorithm SHA256).Hash -ne $expected) {
         [System.IO.File]::Replace($backup, $current.FullName, $null)
         throw 'EXE failed verification. Restored the previous version.'
     }
     [pscustomobject]@{ Path = $current.FullName; Version = $source.VersionInfo.ProductVersion.Trim()
-        SHA256 = $expected; Backup = $backup; BackupVerified = ((Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -eq $old) }
+        SHA256 = $expected; Backup = $backup; BackupVerified = ((Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -eq $old)
+        RestartPending = [bool]$running }
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage }
 }

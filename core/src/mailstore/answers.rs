@@ -3,6 +3,7 @@
 //! those are gone through once, for what a search asks of them, which is kept beside them
 //! (`met`): the same search again, or another, today or after a restart, reads only that.
 
+use super::What;
 use super::{COLUMNS, Content, NO_CONTENTS, Query, Result, locked, mail, read_row};
 use crate::listing::{Earlier, Header};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -19,9 +20,157 @@ pub(super) fn keep_met(connection: &Connection) -> Result<()> {
            thread INTEGER PRIMARY KEY REFERENCES threads (rowid) ON DELETE CASCADE,
            state INTEGER NOT NULL,
            people TEXT NOT NULL
-         );",
+         );
+         CREATE TABLE IF NOT EXISTS recipient_terms (
+           thread INTEGER PRIMARY KEY REFERENCES contents(thread) ON DELETE CASCADE,
+           sent_to TEXT NOT NULL,
+           copied TEXT NOT NULL
+         );
+         CREATE TRIGGER IF NOT EXISTS recipient_changed AFTER UPDATE OF data ON contents BEGIN
+           DELETE FROM recipient_terms WHERE thread=OLD.thread;
+           DELETE FROM met WHERE thread=OLD.thread;
+         END;
+         CREATE TRIGGER IF NOT EXISTS recipient_deleted AFTER DELETE ON contents BEGIN
+           DELETE FROM met WHERE thread=OLD.thread;
+         END;",
     )?;
     Ok(())
+}
+
+/// A negative filter only. The full matcher remains authoritative for
+/// draft status, current labels and names. Never duplicate bodies or Bcc.
+fn put_terms<'a>(
+    tx: &Transaction<'_>,
+    id: i64,
+    headers: impl Iterator<Item = &'a Header>,
+) -> Result<()> {
+    let mut to = std::collections::BTreeSet::new();
+    let mut cc = std::collections::BTreeSet::new();
+    let mut bytes = 0;
+    for header in headers {
+        for (people, pool) in [(&header.to, &mut to), (&header.cc, &mut cc)] {
+            for person in people {
+                for word in [&person.address, &person.name] {
+                    if !word.is_empty() && pool.insert(word.as_str()) {
+                        bytes += word.len() + 1;
+                        // Huge distribution lists use the ordinary search path.
+                        if bytes > 16 * 1024 {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let join = |terms: std::collections::BTreeSet<&str>| {
+        let mut out = String::new();
+        for term in terms {
+            out.push_str(&term.to_lowercase());
+            out.push('\n');
+        }
+        out
+    };
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO recipient_terms(thread,sent_to,copied) VALUES (?1,?2,?3)",
+    )?
+    .execute(params![id, join(to), join(cc)])?;
+    Ok(())
+}
+
+pub(super) fn index_recipients(tx: &Transaction<'_>, id: i64, content: &Content) -> Result<()> {
+    put_terms(
+        tx,
+        id,
+        std::iter::once(&content.header).chain(content.earlier.iter().map(|m| &m.header)),
+    )
+}
+
+/// Read old messages in bounded idle transactions. A missing entry, including
+/// an unreadable old record, always falls back to the ordinary matcher.
+pub(super) fn backfill(db: &mut Connection) -> Result<bool> {
+    const KEY: &str = "recipient_terms_v1";
+    let tx = db.transaction()?;
+    let from = super::get_value::<i64>(&tx, KEY)?.unwrap_or(i64::MAX);
+    if from == i64::MIN {
+        return Ok(false);
+    }
+    let start = std::time::Instant::now();
+    let mut end = i64::MIN;
+    {
+        let mut scan=tx.prepare_cached(
+            "SELECT c.thread,c.bytes,r.thread FROM contents c LEFT JOIN recipient_terms r ON r.thread=c.thread
+             WHERE c.thread<?1 ORDER BY c.thread DESC LIMIT 64")?;
+        let mut read = tx.prepare_cached("SELECT data FROM loaded_contents WHERE thread=?1")?;
+        let mut rows = scan.query([from])?;
+        let mut bytes = 0;
+        while let Some(row) = rows.next()? {
+            let id = row.get::<_, i64>(0)?;
+            let size = row.get::<_, i64>(1)?;
+            if row.get::<_, Option<i64>>(2)?.is_none() && size <= 8 * 1024 * 1024 {
+                let kept = read.query_row([id], |r| {
+                    let data = r.get_ref(0)?.as_blob()?;
+                    bytes += data.len();
+                    Ok(serde_json::from_slice::<Headers>(data).ok())
+                })?;
+                if let Some(headers) = kept {
+                    put_terms(
+                        &tx,
+                        id,
+                        std::iter::once(&headers.header)
+                            .chain(headers.earlier.iter().map(|e| &e.header)),
+                    )?;
+                }
+            }
+            end = id;
+            if bytes >= 2 * 1024 * 1024 || start.elapsed() >= std::time::Duration::from_millis(20) {
+                break;
+            }
+        }
+    }
+    super::set_value(&tx, KEY, &end)?;
+    tx.commit()?;
+    Ok(end != i64::MIN)
+}
+
+// Only all-positive recipient groups are mandatory. An OR with a sender,
+// subject or negative term must still get the full evaluation.
+struct Recipients(Vec<Vec<(usize, String)>>);
+impl Recipients {
+    fn new(query: &Query) -> Self {
+        Self(
+            query
+                .groups
+                .iter()
+                .filter(|g| !g.0.is_empty())
+                .filter_map(|g| {
+                    g.0.iter()
+                        .map(|term| match &term.what {
+                            What::To(s) if !term.not => Some((0, s.to_lowercase())),
+                            What::Cc(s) if !term.not => Some((1, s.to_lowercase())),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()
+                })
+                .collect(),
+        )
+    }
+    fn excludes(&self, db: &Connection, id: i64) -> Result<bool> {
+        if self.0.is_empty() {
+            return Ok(false);
+        }
+        let reject = db
+            .prepare_cached("SELECT sent_to,copied FROM recipient_terms WHERE thread=?1")?
+            .query_row([id], |row| {
+                let fields = [row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?];
+                Ok(self.0.iter().any(|group| {
+                    !group
+                        .iter()
+                        .any(|(field, needle)| fields[*field].contains(needle))
+                }))
+            })
+            .optional()?;
+        Ok(reject.unwrap_or(false))
+    }
 }
 
 /// The thread's messages are kept anew: what was read of them before is of no use.
@@ -53,12 +202,58 @@ impl Learned {
     }
 }
 
+/// For a query settled by standard flags alone, avoid decoding a full
+/// conversation summary. Per-message labels can override the thread flags
+/// (Row::counted), so defer those rows to the regular matcher. No input
+/// strings are copied to SQL. Mixed ORs and custom labels also fall through.
+fn flag_query(query: &Query) -> Option<String> {
+    use crate::query::{Flag, Place};
+    if query.is_empty() {
+        return None;
+    }
+    let mut conditions = Vec::new();
+    for group in &query.groups {
+        let [term] = group.0.as_slice() else {
+            return None;
+        };
+        let condition = match &term.what {
+            What::Is(Flag::Read) => "unread = 0".to_owned(),
+            What::Is(Flag::Unread) => "unread <> 0".to_owned(),
+            What::Is(Flag::Starred) => "starred <> 0".to_owned(),
+            What::In(Place::Anywhere) => "1".to_owned(),
+            What::In(place) => {
+                let name = match place {
+                    Place::Inbox => "INBOX",
+                    Place::Sent => "SENT",
+                    Place::Drafts => "DRAFT",
+                    Place::Trash => "TRASH",
+                    Place::Spam => "SPAM",
+                    _ => return None,
+                };
+                format!("EXISTS (SELECT 1 FROM json_each(labels) WHERE value='{name}')")
+            }
+            _ => return None,
+        };
+        conditions.push(if term.not {
+            format!("NOT ({condition})")
+        } else {
+            condition
+        });
+    }
+    Some(format!(
+        "SELECT CASE WHEN message_labels='[]' THEN ({}) END FROM threads WHERE rowid=?1",
+        conditions.join(" AND ")
+    ))
+}
+
 /// What a search asks beside its words, of one thread after the other.
 pub(super) struct Asked<'a, L> {
     rest: &'a Query,
     today: chrono::NaiveDate,
     label: L,
     learned: Mutex<Learned>,
+    recipients: Recipients,
+    flags: Option<String>,
 }
 
 impl<'a, L: Fn(&str) -> Option<String>> Asked<'a, L> {
@@ -68,6 +263,8 @@ impl<'a, L: Fn(&str) -> Option<String>> Asked<'a, L> {
             today: crate::query::today(),
             label,
             learned: Default::default(),
+            recipients: Recipients::new(rest),
+            flags: flag_query(rest),
         }
     }
 
@@ -79,6 +276,16 @@ impl<'a, L: Fn(&str) -> Option<String>> Asked<'a, L> {
     /// Whether the thread surely matches. Told by its row alone where that says it (its
     /// flags, its date, its labels), else with who its messages are from and to.
     pub(super) fn matches(&self, db: &Connection, rowid: i64) -> Result<bool> {
+        if let Some(sql) = &self.flags
+            && let Some(answer) = db
+                .prepare_cached(sql)?
+                .query_row([rowid], |r| r.get::<_, Option<bool>>(0))?
+        {
+            return Ok(answer);
+        }
+        if self.recipients.excludes(db, rowid)? {
+            return Ok(false);
+        }
         let (_, mut row) = db
             .prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM threads t {NO_CONTENTS} WHERE t.rowid = ?1"

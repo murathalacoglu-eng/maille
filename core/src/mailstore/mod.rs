@@ -323,9 +323,12 @@ impl MailStore {
                 let mut connection = connection;
                 let mut migrating = can_migrate;
                 let mut sweeping = true;
+                let mut recipients = can_migrate;
+                let mut quiet = QUIET;
                 loop {
-                    match jobs.next(QUIET) {
+                    match jobs.next(quiet) {
                         Next::Job(lane, (job, from)) => {
+                            quiet = QUIET;
                             idle.store(true, Ordering::SeqCst);
                             let started = Instant::now();
                             *locked(&now) = Some((from, started));
@@ -363,6 +366,19 @@ impl MailStore {
                             }
                             if migrating {
                                 migrating = parts::migrate_batch(&mut connection).unwrap_or(false);
+                            }
+                            // Repacking older payloads also updates contents.data.
+                            // Finish that pass before building their recipient entries.
+                            if migrating && recipients {
+                                quiet = Duration::from_millis(500);
+                            } else if recipients {
+                                recipients = answers::backfill(&mut connection).unwrap_or(false);
+                                // Yield between batches and resume only after quiet when new mail arrives.
+                                quiet = if recipients {
+                                    Duration::from_millis(500)
+                                } else {
+                                    QUIET
+                                };
                             }
                             if worked || sweeping {
                                 sweeping =
@@ -3538,6 +3554,7 @@ fn put_data(
         now_ms()
     ])?;
     answers::forget(tx, rowid)?;
+    answers::index_recipients(tx, rowid, content)?;
     let headers = std::iter::once(&content.header)
         .chain(content.earlier.iter().map(|e| &e.header))
         .chain(content.aside.iter().map(|e| &e.header));

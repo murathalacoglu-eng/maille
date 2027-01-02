@@ -56,6 +56,9 @@ pub(super) struct Words {
     read: (i64, i64),
     /// In the database as they are here.
     kept: AtomicBool,
+    // The same letters are requested again for paging, counts and backspace.
+    // A small per-vocabulary cache also remembers queries with no alternatives.
+    recent: Mutex<std::collections::VecDeque<(String, Vec<String>)>>,
 }
 
 /// An account's, once a search needed them, until its database is quiet (`release_memory`).
@@ -82,6 +85,7 @@ impl Words {
         Ok(Words {
             by_length,
             read: (now_ms(), threads),
+            recent: Default::default(),
             kept: AtomicBool::new(false),
         })
     }
@@ -104,6 +108,7 @@ impl Words {
         Ok(Some(Words {
             by_length,
             read,
+            recent: Default::default(),
             kept: AtomicBool::new(true),
         }))
     }
@@ -146,6 +151,23 @@ impl Words {
         set_value(tx, WORDS_READ, &self.read)
     }
 
+    fn alternatives(&self, typed: &str) -> Result<Vec<String>> {
+        if let Some((_, found)) = locked(&self.recent).iter().find(|(key, _)| key == typed) {
+            return Ok(found.clone());
+        }
+        let letters: Vec<_> = typed.chars().collect();
+        let found = match self.around(typed, letters.len()) {
+            Some(found) => found,
+            None => self.slipped(&letters)?,
+        };
+        let mut recent = locked(&self.recent);
+        if recent.len() >= 24 {
+            recent.pop_front();
+        }
+        recent.push_back((typed.to_owned(), found.clone()));
+        Ok(found)
+    }
+
     /// The shortest words with `typed` inside them, past their start (its own search finds
     /// those that start so). None when there is no word with it at all.
     fn around(&self, typed: &str, length: usize) -> Option<Vec<String>> {
@@ -171,11 +193,11 @@ impl Words {
     }
 
     /// The words the fewest slips away from `typed`.
-    fn slipped(&self, typed: &[char]) -> Vec<String> {
+    fn slipped(&self, typed: &[char]) -> Result<Vec<String>> {
         let mut most = slips_for(typed);
         let mut found = Vec::new();
         if most == 0 {
-            return found;
+            return Ok(found);
         }
         // Those of its own length first: a nearer one leaves fewer to look at.
         let lengths =
@@ -185,7 +207,14 @@ impl Words {
             if !looked.insert(length) || typed.len().abs_diff(length) > most {
                 continue;
             }
-            for word in self.by_length[length].split('\n').filter(|w| !w.is_empty()) {
+            for (i, word) in self.by_length[length]
+                .split('\n')
+                .filter(|w| !w.is_empty())
+                .enumerate()
+            {
+                if i % 4096 == 0 {
+                    crate::quota::go_on()?;
+                }
                 if let Some(n) = slips_between(typed, word, most) {
                     // The nearest alone: two letters away only when none is one away.
                     if n < most {
@@ -198,7 +227,7 @@ impl Words {
         }
         found.sort_by_key(|word| word.len());
         found.truncate(MOST_NEAR);
-        found
+        Ok(found)
     }
 }
 
@@ -275,10 +304,7 @@ impl Near {
     fn add_from_index(&mut self, words: &Words, texts: &[&str]) -> Result<()> {
         for text in texts {
             let typed = fold(text);
-            let letters: Vec<char> = typed.chars().collect();
-            let near = words
-                .around(&typed, letters.len())
-                .unwrap_or_else(|| words.slipped(&letters));
+            let near = words.alternatives(&typed)?;
             for word in near {
                 self.add(text, quoted(&word));
             }
@@ -340,15 +366,17 @@ pub(super) fn widened(
             .query_row((words, most as i64), |row| row.get(0))?;
         Ok(count as usize)
     };
+    // A prefix shorter than four letters (or an address) has no approximate
+    // alternatives. Don't expand the same large FTS prefix twice just to count it.
+    texts.extend(within);
+    texts.retain(|text| may_be_near(&fold(text)));
+    if texts.is_empty() {
+        return Ok(Found::Words { words, named });
+    }
     let found = count(&words, FEW)? + named.len();
     if found < FEW {
         crate::quota::go_on()?;
-        texts.extend(within);
-        // An address, or a word too short or too long, has none near it.
-        texts.retain(|text| may_be_near(&fold(text)));
-        if !texts.is_empty() {
-            near.add_from_index(&*Words::of(db, kept)?, &texts)?;
-        }
+        near.add_from_index(&*Words::of(db, kept)?, &texts)?;
         if let Some(wider) = asked(&near)
             // What was typed stays on the first page: listed by date, it would be lost among
             // more than that.
@@ -455,6 +483,34 @@ fn slips_between(typed: &[char], word: &str, most: usize) -> Option<usize> {
     if length > LONGEST || typed.len().abs_diff(length) > most {
         return None;
     }
+    if most == 1 {
+        // Only one edit is allowed. Compare the suffix once after the first
+        // difference, including the adjacent swap supported by the general path.
+        let mut chars = word.chars();
+        for (i, &a) in typed.iter().enumerate() {
+            let Some(b) = chars.next() else {
+                return Some(1);
+            };
+            if a == b {
+                continue;
+            }
+            let tail = &typed[i + 1..];
+            let same = match typed.len().cmp(&length) {
+                std::cmp::Ordering::Less => chars.eq(typed[i..].iter().copied()),
+                std::cmp::Ordering::Greater => {
+                    std::iter::once(b).chain(chars).eq(tail.iter().copied())
+                }
+                std::cmp::Ordering::Equal => {
+                    chars.clone().eq(tail.iter().copied())
+                        || (tail.first() == Some(&b)
+                            && chars.next() == Some(a)
+                            && chars.eq(tail[1..].iter().copied()))
+                }
+            };
+            return same.then_some(1);
+        }
+        return Some(usize::from(length != typed.len()));
+    }
     let mut letters = ['\0'; LONGEST];
     for (letter, c) in letters.iter_mut().zip(word.chars()) {
         *letter = c;
@@ -501,6 +557,31 @@ mod tests {
         assert_eq!(slips("fadture", "facture"), Some(1), "changed");
         assert_eq!(slips("voiture", "facture"), None);
         assert_eq!(slips("facture", "factures2026"), None);
+    }
+
+    #[test]
+    fn one_edit_matches_general_distance_including_unicode() {
+        let mut samples = vec![String::new()];
+        for _ in 0..4 {
+            let prev = samples.clone();
+            for prior in prev {
+                for c in ['a', 'b', 'ş'] {
+                    samples.push(format!("{prior}{c}"));
+                }
+            }
+            samples.sort();
+            samples.dedup();
+        }
+        for a in &samples {
+            let typed: Vec<_> = a.chars().collect();
+            for b in &samples {
+                assert_eq!(
+                    slips_between(&typed, b, 1),
+                    slips_between(&typed, b, 2).filter(|n| *n <= 1),
+                    "{a}, {b}"
+                );
+            }
+        }
     }
 
     #[test]

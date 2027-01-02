@@ -1379,6 +1379,85 @@ fn a_search_for_people_asked_again_follows_what_is_kept() {
     remove_db(&db);
 }
 
+#[test]
+fn recipient_terms_preserve_search_order_filtering_and_legacy_rows() {
+    let db = MailStore::temp();
+    let fake = fake_with(&[("a", &["INBOX"], 1000), ("b", &["INBOX"], 2000)]);
+    page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
+    let person = |name: &str, email: &str| mail::Person {
+        name: name.into(),
+        address: email.into(),
+    };
+    for id in ["a", "b"] {
+        let mut messages = fake.thread(id).unwrap();
+        for m in &mut messages {
+            let other = person("Seda", "seda@example.com");
+            let target = person("Änne", "ann@example.com");
+            if id == "a" {
+                m.to = vec![target];
+                m.cc = vec![other];
+            } else {
+                m.cc = vec![target];
+                m.to = vec![other];
+            }
+            m.bcc = vec![person("Private", "hidden@example.com")];
+        }
+        db.keep_thread(id, messages).unwrap();
+    }
+    let searches = [
+        "to:ann",
+        "cc:ann",
+        "to:Änne",
+        "to:ANN@example.com",
+        "to:ann cc:seda",
+        "{to:ann cc:ann}",
+        "{to:ann from:s}",
+        "to:example.com -cc:ann",
+    ];
+    let results = || {
+        searches
+            .iter()
+            .map(|s| {
+                let q = Query::parse(s).unwrap();
+                let rows = db.search(&q, 10, |_| None).unwrap();
+                assert_eq!(rows.len(), db.search_count(&q, |_| None).unwrap(), "{s}");
+                rows.into_iter().filter_map(|r| r.id).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let indexed = results();
+    assert_eq!(indexed[0], ["a"]);
+    assert_eq!(indexed[1], ["b"]);
+    assert_eq!(indexed[5], ["b", "a"]);
+    db.write(|tx|{
+        let count:i64=tx.query_row("SELECT count(*) FROM recipient_terms WHERE sent_to NOT LIKE '%hidden%' AND copied NOT LIKE '%hidden%'",[],|r|r.get(0))?;
+        assert_eq!(count,2);
+        tx.execute_batch("DELETE FROM recipient_terms; DELETE FROM met;")?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(indexed, results());
+    while db
+        .ask(Lane::Main, answers::backfill)
+        .unwrap()
+        .wait()
+        .unwrap()
+    {}
+    assert_eq!(indexed, results());
+    db.write(|tx| {
+        let count = |sql: &str| tx.query_row(sql, [], |r| r.get::<_, i64>(0));
+        assert_eq!(count("SELECT count(*) FROM recipient_terms")?, 2);
+        tx.execute_batch("SAVEPOINT r; UPDATE contents SET data=data;")?;
+        assert_eq!(count("SELECT count(*) FROM recipient_terms")?, 0);
+        tx.execute_batch("ROLLBACK TO r; RELEASE r;")?;
+        assert_eq!(count("SELECT count(*) FROM recipient_terms")?, 2);
+        tx.execute_batch("DELETE FROM contents;")?;
+        assert_eq!(count("SELECT count(*) FROM recipient_terms")?, 0);
+        Ok(())
+    })
+    .unwrap();
+    remove_db(&db);
+}
+
 /// An address is found while its end is being typed, and by any part of it from a word on.
 #[test]
 fn an_address_is_found_as_it_is_typed() {
@@ -1745,6 +1824,31 @@ fn a_recipient_of_long_conversations() {
         Ok(())
     })
     .unwrap();
+    // Raw SQL above simulates a pre-upgrade database. Time both sides, including
+    // the one-off work, with no warmed per-message answer cache in either run.
+    let q = Query::parse("to:news@shop.example.com").unwrap();
+    let start = Instant::now();
+    let old = db
+        .search(&q, 30, |_| None)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect::<Vec<_>>();
+    eprintln!("before upgrade: {} in {:?}", old.len(), start.elapsed());
+    assert_eq!(old.len(), 5);
+    db.write(|tx| {
+        tx.execute_batch("DELETE FROM met")?;
+        Ok(())
+    })
+    .unwrap();
+    let start = Instant::now();
+    while db
+        .ask(Lane::Main, answers::backfill)
+        .unwrap()
+        .wait()
+        .unwrap()
+    {}
+    eprintln!("one-off recipient indexing: {:?}", start.elapsed());
     for typed in [
         "to:news@shop.example.com",
         "{to:news@shop.example.com cc:news@shop.example.com}",
@@ -1752,8 +1856,14 @@ fn a_recipient_of_long_conversations() {
         for _ in 0..2 {
             let query = Query::parse(typed).unwrap();
             let began = Instant::now();
-            let found = db.search(&query, 30, |_| None).unwrap().len();
-            eprintln!("{typed}: {found} in {:?}", began.elapsed());
+            let found = db
+                .search(&query, 30, |_| None)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>();
+            eprintln!("{typed}: {} in {:?}", found.len(), began.elapsed());
+            assert_eq!(found, old);
         }
     }
     let size = db.read(|db| {
@@ -1782,6 +1892,62 @@ fn with_subjects(subjects: &[&str]) -> Arc<MailStore> {
     })
     .unwrap();
     db
+}
+
+#[test]
+fn sql_flags_and_folders_match_the_normal_row_filter_and_page_order() {
+    let db = with_subjects(&["project", "project", "project", "project"]);
+    db.write(|tx| {
+        tx.execute_batch(
+            r#"UPDATE threads SET unread=(id IN ('0','1')),starred=(id IN ('1','3')),message_labels='[]';
+            UPDATE threads SET message_labels='[["INBOX"]]',message_count=1 WHERE id='1';
+            UPDATE threads SET labels='["TRASH"]' WHERE id='2';
+            UPDATE threads SET labels='["SPAM","SENT"]' WHERE id='3';"#,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let all = db.typed("project", 10).unwrap();
+    assert_eq!(all.len(), 4);
+    for suffix in [
+        "is:unread",
+        "is:read",
+        "is:starred",
+        "-is:unread",
+        "-is:read",
+        "is:starred is:unread",
+        "in:sent",
+        "in:spam",
+        "in:trash",
+        "in:inbox",
+        "in:anywhere",
+        "-in:trash -in:spam",
+        "{is:unread in:trash}",
+        "-is:starred in:inbox",
+    ] {
+        let query = Query::parse(&format!("project {suffix}")).unwrap();
+        let rest = kept_query(&query).unwrap().1;
+        let expected: Vec<_> = all
+            .iter()
+            .filter(|r| rest.matches(r, "", crate::query::today(), |_| None) == Some(true))
+            .map(|r| r.id.clone())
+            .collect();
+        let mut rows = db.search(&query, 1, |_| None).unwrap();
+        if let Some(first) = rows.first().and_then(|r| r.id.clone()) {
+            rows.extend(db.search_after(&query, 10, |_| None, &first).unwrap());
+        }
+        assert_eq!(
+            rows.into_iter().map(|r| r.id).collect::<Vec<_>>(),
+            expected,
+            "{suffix}"
+        );
+        assert_eq!(
+            db.search_count(&query, |_| None).unwrap(),
+            expected.len(),
+            "{suffix}"
+        );
+    }
+    remove_db(&db);
 }
 
 /// What typing in the search costs in a mailbox of 94,000 conversations of ordinary length:

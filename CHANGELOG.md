@@ -1,5 +1,11 @@
 # Maille değişiklikleri
 
+## 0.3.3
+
+- Alıcı aramasında Kime ve Bilgi alanları aynı hesapta ayrı tutulur. Eşleşmeyen uzun yazışmaların gövdelerini açmadan elemek mümkün. Eski iletiler uygulama boşta kaldıkça küçük gruplar halinde hazırlanır. İşlem tamamlanana kadar mevcut arama yöntemi kullanılabilir.
+- Okundu, okunmadı, yıldız ve standart klasör koşulları sonuçlar oluşturulmadan önce SQLite içinde uygulanır. Sayfalama ve sonuç sayısı aynı koşulları kullanır.
+- Kısa aramalardaki gereksiz sayım ve tek harflik yazım hatalarında yapılan hesaplama azaltıldı. Son 24 sözcüğün alternatifleri hesap sözlüğü bellekte kaldığı sürece tekrar kullanılabilir.
+
 ## 0.3.2
 
 - Ayarlar → Hesaplar listesinde her adresin yanındaki klasör düğmesi, o hesabın yerel verilerini açar. Windows’ta Hesaplar altında e-posta adresiyle oluşturulan klasör bağlantıları mevcut arşivi kullanır. Hesap listeden kaldırıldığında bağlantı da kaldırılır. Bağlantı kullanılamıyorsa düğme asıl klasörü açar.
