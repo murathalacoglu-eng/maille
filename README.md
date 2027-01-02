@@ -6,7 +6,7 @@ Maille, Rust ve GPUI ile yazılmış bir masaüstü e-posta istemcisidir. Window
 
 ## Windows kurulumu
 
-Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.5.0.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
+Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.5.1.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
 
 Kurulum dosyası kaynak kodu arşivine dahil değildir. Yerel derlemede `dist` klasöründe oluşturulur.
 

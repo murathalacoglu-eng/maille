@@ -2,7 +2,7 @@
 
 ## Bir defalık geliştirici kurulumu
 
-1. [Google Cloud Console](https://console.cloud.google.com/) içinde Maille için bir proje oluşturun. Gmail API’yi etkinleştirin. Profil fotoğrafı desteği için People API’yi de etkinleştirebilirsiniz.
+1. [Google Cloud Console](https://console.cloud.google.com/) içinde Maille için bir proje oluşturun. Önceki sürümlerden kalan Gmail API hesapları için Gmail API’yi etkin tutun. Profil fotoğrafı desteği için People API’yi de etkinleştirebilirsiniz.
 2. Google Auth Platform üzerinde uygulama bilgilerini, hedef kitleyi ve test kullanıcılarını tanımlayın. Geliştirme aşamasında kendi test hesabınızı ekleyin.
 3. İstemciler sayfasında **Desktop app** türünde bir OAuth istemcisi oluşturup JSON dosyasını indirin. Web uygulaması için oluşturulan istemci bu akışta çalışmaz.
 4. Maille 0.1.94 veya sonrasında **Hesap ekle → Google → Google JSON dosyasını seç** yolunu izleyin. Kendi projenizin indirdiğiniz JSON dosyasını açın. Maille istemci bilgilerini kullanıcı profilindeki `~/.config/maille/google-oauth.json` dosyasına kaydeder. Mevcut dosyanın üzerine yazmaz.
@@ -16,7 +16,13 @@ Windows’ta kurulumdan önce bilgisayarı hazırlamak için isteğe bağlı ola
 
 Sırasıyla `MAILLE_GOOGLE_CLIENT_ID` ve `MAILLE_GOOGLE_CLIENT_SECRET` ortam değişkeni çifti, yerel JSON, aynı klasördeki `oauth.env` ve derlemede sağlanan `MAILLE_BUILTIN_GOOGLE_CLIENT_ID` ile `MAILLE_BUILTIN_GOOGLE_CLIENT_SECRET` çifti kullanılır. Dağıtım derlemesi istemciyi içerirse son kullanıcıların JSON kurmasına gerek kalmaz. Bir masaüstü uygulamasının içine gömülen istemci bilgilerini gizli tutabileceğinizi varsaymayın.
 
-Girişte `gmail.modify` ve `userinfo.profile` istenir. Kalıcı silme için ayrıca genişletilmiş posta erişimi istenebilir. Genel dağıtım öncesinde Google’ın kısıtlı Gmail izinleri için doğrulama gerekliliklerini inceleyin.
+## Posta bağlantısı
+
+0.5.1 ile masaüstünde eklenen Google hesapları tarayıcıda OAuth ile doğrulanır. Maille, kimlik ve profil için `openid`, `userinfo.email` ve `userinfo.profile` kapsamlarını, [IMAP ve SMTP için Google’ın istediği](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) `https://mail.google.com/` kapsamını ister. Bu izin kalıcı silmeyi de kapsar. Genel dağıtımdan önce Google Auth Platform'da tam posta kapsamının inceleme durumunu kontrol edin.
+
+Maille posta alırken `imap.gmail.com:993`, gönderirken `smtp.gmail.com:465` adreslerine TLS ile bağlanır. Kimlik doğrulamada XOAUTH2 kullanılır. Google'ın doğruladığı adres ile sunucuların eşleşmesi gerekir. Bağlantı bilgilerini Ayarlar → Hesaplar altında kontrol edebilirsiniz.
+
+Eski Gmail API hesapları kendi ileti kimliklerini ve bağlantılarını korur. Hesabı yeniden eklemeniz gerekiyorsa yerel arşivleri ve gönderilmemiş iletileri önce yedekleyin. IMAP yalnızca sunucunun gösterdiği klasörleri eşitler. Gizli etiketli bir ileti farklı bir görünür klasörde de yer alabilir.
 
 [Google masaüstü OAuth kılavuzu](https://developers.google.com/identity/protocols/oauth2/native-app) · [Gmail izin kapsamları](https://developers.google.com/workspace/gmail/api/auth/scopes)
 

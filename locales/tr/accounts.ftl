@@ -50,7 +50,7 @@ accounts-close = Kapat
 # Settings › Accounts, the page the form is on: the back link and the page’s title.
 accounts-accounts = Hesaplar
 accounts-add-account = Hesap ekle
-accounts-card-google = Gmail ve Google Workspace. Tarayıcıda OAuth ile oturum açın.
+accounts-card-google = Gmail ve Google Workspace. Google ile oturum açın (IMAP / SMTP).
 accounts-card-google-app-password = Gmail, Google Hesabınızdan alınan bir uygulama parolasıyla.
 accounts-card-microsoft = Outlook, Hotmail, Microsoft 365. Tarayıcıda OAuth ile oturum açın.
 accounts-card-other = Fastmail, iCloud, Zoho veya kendi alan adınız. Maille sunucuları bulur.

@@ -1017,6 +1017,9 @@ fn a_group_with_one_left_stays_open_and_an_emptied_one_goes_back_opening_nothing
     let fake = news();
     let mut app = gpui::TestAppContext::single();
     let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    // Fake::history hands out each notification once. Let the background
+    // put_rows_right probe finish before publishing the foreground change.
+    super::app_tests::downloaded(&maille, cx);
     fake.add(from("new", "carol@example.com", &["INBOX", "UNREAD"], 0));
     changed(&fake, "new");
     check(&maille, cx);

@@ -8093,6 +8093,10 @@ impl SettingsWindow {
                 t!("settings-account-sign-in-again"),
                 t!("settings-account-password-detail"),
             ),
+            (None, Some(_)) if maille_core::accounts::is_google_imap(&account) => (
+                t!("settings-account-sign-in-again"),
+                t!("settings-account-sign-in-google-imap"),
+            ),
             (None, Some(servers)) if !microsoft => (
                 t!("settings-account-change-servers"),
                 t!(
@@ -8141,7 +8145,9 @@ impl SettingsWindow {
         );
         // A password IMAP account: Check for JMAP, and Switch to JMAP once found.
         let mut sign_in = vec![sign_in_row];
-        sign_in.extend(self.jmap_row(t, &account, cx));
+        if !maille_core::accounts::is_google_imap(&account) {
+            sign_in.extend(self.jmap_row(t, &account, cx));
+        }
         let mut first = vec![
             name_row,
             color_row,

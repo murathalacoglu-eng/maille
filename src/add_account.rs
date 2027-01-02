@@ -1011,7 +1011,7 @@ impl Maille {
     ) -> Result<(), SharedString> {
         let kind = match credential {
             Credential::Microsoft(_) => Kind::Microsoft,
-            Credential::Password(_) => Kind::Imap,
+            Credential::Password(_) | Credential::Google(_) => Kind::Imap,
         };
         // Added again while it is off: a new sign-in to that one, which turns it on.
         let for_account = for_account.or_else(|| back_on(&self.settings, &email, kind));
@@ -1058,6 +1058,7 @@ impl Maille {
                         std::thread::spawn(move || {
                             crate::servers::forget_password(&id);
                             crate::microsoft::forget_refresh_token(&id);
+                            crate::gmail::forget_refresh_token(&id);
                         });
                     }
                     return;
@@ -1131,7 +1132,8 @@ impl Maille {
         self.close_account_sheet(cx);
         // A connection to it from before (the old password or sign-in) goes.
         self.others.remove(&id);
-        if self.account_id != id
+        if matches!(credential, Credential::Google(_))
+            || self.account_id != id
             || self.connection.is_none()
             || matches!(self.status, Status::SignedOut | Status::SigningIn)
         {
@@ -4416,7 +4418,16 @@ fn save_credential(
                 None => crate::servers::forget_smtp_password(id),
             }
             crate::microsoft::forget_refresh_token(id);
+            crate::gmail::forget_refresh_token(id);
             Ok((Credential::Password(password), None))
+        }
+        Credential::Google(tokens) => {
+            let saved = tokens.save_imap_as(id).map_err(unsaved)?;
+            crate::servers::forget_password(id);
+            Ok((
+                Credential::Google(Arc::new(saved)),
+                Some(crate::gmail::IMAP_PROVIDER.to_string()),
+            ))
         }
         Credential::Microsoft(tokens) => {
             let saved = tokens.saved_as(id).map_err(unsaved)?;
@@ -5616,6 +5627,47 @@ mod signing_in_again_tests {
         crate::settings::flush();
         let saved = crate::settings::load();
         [shown, addresses(saved.accounts.iter().find(|a| a.id == id))]
+    }
+
+    #[test]
+    fn google_imap_keeps_oauth_in_the_keychain_and_uses_the_imap_provider() {
+        let mut app = gpui::TestAppContext::single();
+        let (_one, _, _, _) = launched_with(&mut app, &[]);
+        let id = mail::new_account_id().unwrap();
+        let email = "test@example.org";
+        let cfg = crate::gmail::Config::new("test", None).unwrap();
+        let client =
+            crate::gmail::Client::new(cfg, "test-refresh".into(), "a".into()).with_address(email);
+        let (credential, oauth) =
+            save_credential(&id, Credential::Google(Arc::new(client)), None).unwrap();
+        let account = AccountRef {
+            mailboxes: Default::default(),
+            default_from: String::new(),
+            shared_mailboxes: Vec::new(),
+            space: None,
+            nickname: String::new(),
+            color: None,
+            id: id.clone(),
+            email: email.into(),
+            name: String::new(),
+            servers: Some(crate::servers::gmail(email)),
+            oauth,
+            aliases: Vec::new(),
+            jmap: None,
+            own: Default::default(),
+        };
+        let json = serde_json::to_string(&account).unwrap();
+        assert!(!json.contains("test-refresh"));
+        let saved: AccountRef = serde_json::from_str(&json).unwrap();
+        assert_eq!(saved.kind(), Kind::Imap);
+        assert!(maille_core::accounts::is_google_imap(&saved));
+        assert_eq!(
+            crate::gmail::stored_refresh_token(&id).unwrap().as_deref(),
+            Some("test-refresh")
+        );
+        assert!(crate::servers::stored_password(&id).unwrap().is_none());
+        assert!(signed_in(&saved, credential).is_some());
+        crate::gmail::forget_refresh_token(&id);
     }
 
     #[test]

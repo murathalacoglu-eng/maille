@@ -111,6 +111,14 @@ impl Maille {
     /// an account with its own servers, asks for its password again instead, and for a
     /// JMAP account its API token.
     pub(super) fn sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.is_google_imap(&self.account_id) {
+            self.google_imap_login(Some(self.account_id.clone()), cx);
+            return;
+        }
+        if self.account_ref(&self.account_id).is_none() {
+            self.add_google_account(cx);
+            return;
+        }
         if self.is_microsoft(&self.account_id) {
             self.sign_in_to_microsoft_again(false, cx);
             return;
@@ -359,38 +367,78 @@ impl Maille {
         self.microsoft.clone().map(Some).ok_or(())
     }
 
-    /// Signs in to another Gmail account in the browser, then switches to it. The account
-    /// shown stays as it is until that sign-in finishes.
+    fn is_google_imap(&self, id: &str) -> bool {
+        self.settings
+            .accounts
+            .iter()
+            .any(|a| a.id == id && maille_core::accounts::is_google_imap(a))
+    }
+
     pub(super) fn add_google_account(&mut self, cx: &mut Context<Self>) {
+        self.google_imap_login(None, cx);
+    }
+
+    /// Desktop Google accounts authenticate in the browser, then follow the
+    /// same IMAP path as Microsoft. Keep the old connection until verified.
+    fn google_imap_login(&mut self, account: Option<String>, cx: &mut Context<Self>) {
         let Some(config) = self.config.clone() else {
             self.notice = Some(t!("accounts-google-not-set-up"));
             cx.notify();
             return;
         };
-        let Ok(account) = mail::new_account_id() else {
+        let expected = account.as_deref().and_then(|id| self.email_of(id));
+        if account.is_some() && expected.is_none() {
+            self.say_failure(t!("accounts-google-not-set-up"));
             return;
-        };
-        match gmail::SignIn::start(&config, false, None) {
+        }
+        let login = BrowserLogin::new(self);
+        match gmail::SignIn::start_imap(&config, expected.as_deref()) {
             Ok((pending, url)) => {
                 cx.open_url(&url);
                 self.notice = Some(t!("accounts-sign-in-other"));
                 cx.spawn(async move |this, cx| {
-                    let id = account.clone();
                     let result = cx
                         .background_executor()
-                        .spawn(async move { pending.finish(&config, &id) })
+                        .spawn(async move {
+                            let (email, client) = pending.finish_imap(&config)?;
+                            let servers = crate::servers::gmail(&email);
+                            let credential = Credential::Google(Arc::new(client));
+                            crate::imap_mail::check_login(&servers, credential.clone())?;
+                            anyhow::Ok((email, servers, credential))
+                        })
                         .await;
-                    this.update(cx, |this, cx| match result {
-                        Ok(client) => {
-                            this.reset_account(account, cx);
-                            // A new account: its address is known once its profile is read.
-                            this.connection = Some(crate::contacts::wrap(client, ""));
-                            this.open_store(cx);
+                    this.update(cx, |this, cx| {
+                        if !login.current(
+                            &this.account_id,
+                            this.account_gen,
+                            this.account_ref(&login.id).is_some(),
+                        ) {
+                            return;
                         }
-                        Err(error) => {
-                            this.say_failure(t!("accounts-not-added", error = error_text(&error)));
-                            cx.notify();
+                        this.account_hint = None;
+                        this.notice = None;
+                        let kept = match result {
+                            Ok((email, servers, credential)) => {
+                                let target = account.or_else(|| {
+                                    this.settings
+                                        .accounts
+                                        .iter()
+                                        .find(|a| {
+                                            maille_core::accounts::is_google_imap(a)
+                                                && a.email.eq_ignore_ascii_case(&email)
+                                        })
+                                        .map(|a| a.id.clone())
+                                });
+                                this.keep_imap_account(
+                                    target, email, credential, None, servers, false, cx,
+                                )
+                            }
+                            Err(error) => Err(t!("accounts-not-added", error = error_text(&error))),
+                        };
+                        if let Err(error) = kept {
+                            this.say_failure(error);
                         }
+                        cx.notify();
                     })
                     .ok();
                 })
@@ -1675,6 +1723,7 @@ impl Maille {
             self.kind_of(&account),
             Some(AccountKind::Imap | AccountKind::Jmap)
         ) && !self.is_microsoft(&account)
+            && !self.is_google_imap(&account)
         {
             self.open_token_form_in_settings(account, cx);
             return;
@@ -2861,6 +2910,12 @@ pub(super) fn stored_connection(
     let connection = match account.kind() {
         AccountKind::Jmap => {
             maille_core::accounts::jmap_connection(account, crate::jmap::stored_token(&account.id)?)
+        }
+        _ if maille_core::accounts::is_google_imap(account) => {
+            maille_core::accounts::imap_connection(
+                account,
+                maille_core::accounts::google_imap_credential(account)?,
+            )
         }
         _ => maille_core::accounts::imap_connection(
             account,

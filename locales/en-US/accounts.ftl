@@ -50,7 +50,7 @@ accounts-close = Close
 # Settings › Accounts, the page the form is on: the back link and the page’s title.
 accounts-accounts = Accounts
 accounts-add-account = Add account
-accounts-card-google = Gmail and Google Workspace. Sign in with OAuth in your browser.
+accounts-card-google = Gmail and Google Workspace. Sign in with Google (IMAP / SMTP).
 accounts-card-google-app-password = Gmail, with an app password from your Google Account.
 accounts-card-microsoft = Outlook, Hotmail, Microsoft 365. Sign in with OAuth in your browser.
 accounts-card-other = Fastmail, iCloud, Zoho or your own domain. Maille finds the servers.

@@ -56,6 +56,27 @@ pub fn is_microsoft(account: &AccountRef) -> bool {
     account.kind() == Kind::Microsoft
 }
 
+pub fn is_google_imap(account: &AccountRef) -> bool {
+    account.kind() == Kind::Imap && account.oauth.as_deref() == Some(crate::gmail::IMAP_PROVIDER)
+}
+
+pub fn google_imap_credential(account: &AccountRef) -> Result<Option<Credential>> {
+    if !is_google_imap(account) || account.servers.as_ref() != Some(&servers::gmail(&account.email))
+    {
+        anyhow::bail!("Unexpected Google IMAP configuration");
+    }
+    let config = crate::gmail::Config::load()
+        .ok_or_else(|| anyhow::anyhow!("Google OAuth is not configured"))?;
+    Ok(
+        crate::gmail::stored_refresh_token(&account.id)?.map(|token| {
+            Credential::Google(Arc::new(
+                crate::gmail::Client::new(config, token, account.id.clone())
+                    .with_address(&account.email),
+            ))
+        }),
+    )
+}
+
 /// How an account with its own servers signs in, read from the keychain (blocking): its
 /// Microsoft sign-in when `microsoft` is given, else its password. `None` when there is none.
 pub fn stored_credential(

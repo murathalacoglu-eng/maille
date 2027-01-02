@@ -75,6 +75,8 @@ pub(crate) fn elsewhere_query<'a>(leave_out: impl IntoIterator<Item = &'a str>) 
 }
 /// Read, archive and label (no permanent delete), plus the basic profile (name and photo)
 /// for the account row.
+pub const IMAP_PROVIDER: &str = "google-imap";
+const IMAP_SCOPE: &str = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://mail.google.com/";
 const SCOPE: &str =
     "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.profile";
 /// Asked for only when the user first deletes something permanently: full mail access.
@@ -459,6 +461,15 @@ impl Authorization {
         full: bool,
         expected: Option<&str>,
     ) -> Result<(Self, String)> {
+        Self::start_scoped(config, redirect_uri, &config.scope(full), expected)
+    }
+
+    fn start_scoped(
+        config: &Config,
+        redirect_uri: &str,
+        scope: &str,
+        expected: Option<&str>,
+    ) -> Result<(Self, String)> {
         let redirect_uri = redirect_uri.to_string();
         let verifier = random_token()?;
         let state = random_token()?;
@@ -468,8 +479,11 @@ impl Authorization {
                 ("client_id", config.client_id.as_str()),
                 ("redirect_uri", redirect_uri.as_str()),
                 ("response_type", "code"),
-                ("scope", config.scope(full).as_str()),
-                ("include_granted_scopes", "true"),
+                ("scope", scope),
+                (
+                    "include_granted_scopes",
+                    if scope == IMAP_SCOPE { "false" } else { "true" },
+                ),
                 ("code_challenge", pkce_challenge(&verifier).as_str()),
                 ("code_challenge_method", "S256"),
                 ("state", state.as_str()),
@@ -500,22 +514,12 @@ impl Authorization {
 
     /// Exchanges the code and stores the refresh token in the keychain. Blocking.
     pub fn exchange(self, config: &Config, account: &str, code: &str) -> Result<Client> {
-        let mut form = vec![
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("code_verifier", &self.verifier),
-        ];
-        form.extend(config.fields());
-        form.push(("redirect_uri", &self.redirect_uri));
-        let tokens = token_request(&form, HTTP_TIMEOUT)?;
+        let tokens = self.exchange_tokens(config, code)?;
         let refresh = tokens
             .refresh_token
             .ok_or_else(|| anyhow!("Google did not return a long-lived sign-in"))?;
         let client = Client::new(config.clone(), refresh.clone(), account.to_string());
         client.remember(tokens.access_token, tokens.expires_in, tokens.scope);
-        // The browser lets any Google account be picked. Another one's sign-in saved as this
-        // account's would send from it, and delete this one's mail kept here as someone
-        // else's. So it is asked whose it is before anything is saved.
         if let Some(expected) = &self.expected {
             let (email, _) = client
                 .profile()
@@ -525,18 +529,58 @@ impl Authorization {
         store_refresh_token(account, &refresh)?;
         Ok(client)
     }
+
+    fn exchange_tokens(&self, config: &Config, code: &str) -> Result<TokenResponse> {
+        let mut form = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", &self.verifier),
+        ];
+        form.extend(config.fields());
+        form.push(("redirect_uri", &self.redirect_uri));
+        token_request(&form, HTTP_TIMEOUT)
+    }
+}
+
+fn imap_identity(scope: &str, info: &serde_json::Value, expected: Option<&str>) -> Result<String> {
+    if !scope
+        .split_ascii_whitespace()
+        .any(|s| s == "https://mail.google.com/")
+    {
+        bail!("Google did not grant IMAP and SMTP access.");
+    }
+    let email = info
+        .get("email")
+        .and_then(|e| e.as_str())
+        .filter(|e| {
+            info["email_verified"] == true && e.contains('@') && !e.contains(char::is_control)
+        })
+        .context("Google did not verify the email address")?;
+    if let Some(expected) = expected {
+        check_same_account(expected, email)?;
+    }
+    Ok(email.to_string())
 }
 
 impl SignIn {
     /// Starts listening and returns the URL to open in the user's browser. `full` and
     /// `expected` are as for `Authorization::start`.
     pub fn start(config: &Config, full: bool, expected: Option<&str>) -> Result<(Self, String)> {
+        Self::listen(config, &config.scope(full), expected)
+    }
+
+    pub fn start_imap(config: &Config, expected: Option<&str>) -> Result<(Self, String)> {
+        Self::listen(config, IMAP_SCOPE, expected)
+    }
+
+    fn listen(config: &Config, scope: &str, expected: Option<&str>) -> Result<(Self, String)> {
         // Loopback only, on a port picked by the OS.
         let listener =
             TcpListener::bind(("127.0.0.1", 0)).context("opening a local port for sign-in")?;
         listener.set_nonblocking(true)?;
         let redirect_uri = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
-        let (authorization, url) = Authorization::start(config, &redirect_uri, full, expected)?;
+        let (authorization, url) =
+            Authorization::start_scoped(config, &redirect_uri, scope, expected)?;
         Ok((
             Self {
                 listener,
@@ -551,6 +595,24 @@ impl SignIn {
     pub fn finish(self, config: &Config, account: &str) -> Result<Client> {
         let code = self.wait_for_code()?;
         self.authorization.exchange(config, account, &code)
+    }
+
+    /// A temporary sign-in. The caller tests XOAUTH2 and checks for duplicates
+    /// before committing anything to the keychain.
+    pub fn finish_imap(self, config: &Config) -> Result<(String, Client)> {
+        let code = self.wait_for_code()?;
+        let tokens = self.authorization.exchange_tokens(config, &code)?;
+        let refresh = tokens
+            .refresh_token
+            .context("Google did not return a long-lived sign-in")?;
+        let client = Client::new(config.clone(), refresh, crate::mail::new_account_id()?);
+        let scope = tokens.scope.clone().unwrap_or_default();
+        client.remember(tokens.access_token, tokens.expires_in, tokens.scope);
+        let info: serde_json::Value = client
+            .authorized(&http().get(USERINFO).timeout(HTTP_TIMEOUT), Payload::None)??
+            .into_json()?;
+        let email = imap_identity(&scope, &info, self.authorization.expected.as_deref())?;
+        Ok((email.clone(), client.with_address(&email)))
     }
 
     fn wait_for_code(&self) -> Result<String> {
@@ -911,6 +973,23 @@ impl Client {
     /// An access token that is good for at least a minute. `SignedOut` (for this account)
     /// when Google has ended the sign-in: its refresh token is forgotten then, unless another
     /// process saved a newer one meanwhile, which is used instead (`oauth::renew`).
+    pub fn save_imap_as(&self, account: &str) -> Result<Self> {
+        let refresh = self.refresh_token.lock().unwrap().clone();
+        let saved = Self::new(self.config.clone(), refresh.clone(), account.to_string())
+            .with_address(&self.address);
+        *saved.access.lock().unwrap() = self.access.lock().unwrap().clone();
+        *saved.granted.lock().unwrap() = self.granted.lock().unwrap().clone();
+        store_refresh_token(account, &refresh)?;
+        Ok(saved)
+    }
+
+    pub(crate) fn imap_token(&self, servers: &crate::servers::Servers) -> Result<String> {
+        if self.address.is_empty() || servers != &crate::servers::gmail(&self.address) {
+            bail!("Google sign-in requires the original Google TLS servers and account.");
+        }
+        self.access_token()
+    }
+
     fn access_token(&self) -> Result<String> {
         if let Some(token) = self.cached_access() {
             return Ok(token);
@@ -1041,7 +1120,7 @@ impl Client {
     }
 
     /// Drops `refused`, unless another thread has put a newer token in its place.
-    fn forget_access(&self, refused: &str) {
+    pub(crate) fn forget_access(&self, refused: &str) {
         let mut access = self.access.lock().unwrap();
         if access.as_ref().is_some_and(|(token, _)| token == refused) {
             *access = None;
@@ -7000,6 +7079,36 @@ mod tests {
             pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn google_imap_checks_consent_owner_and_destination() {
+        let cfg = Config::new("id", None).unwrap();
+        let (_, url) = SignIn::start_imap(&cfg, Some("a@example.org")).unwrap();
+        assert_eq!(scope_of(&url), IMAP_SCOPE);
+        assert!(!scope_of(&url).contains("gmail.modify"));
+        let mut info = serde_json::json!({"email":"a@example.org", "email_verified":true});
+        assert!(imap_identity(SCOPE, &info, None).is_err());
+        assert!(imap_identity(IMAP_SCOPE, &info, Some("b@example.org")).is_err());
+        let address = imap_identity(IMAP_SCOPE, &info, Some("A@example.org")).unwrap();
+        info["email_verified"] = false.into();
+        assert!(imap_identity(IMAP_SCOPE, &info, None).is_err());
+        let client = Client::new(cfg, "test".into(), "a".into()).with_address(&address);
+        client.remember("temporary".into(), 3600, Some(IMAP_SCOPE.to_string()));
+        let mut servers = crate::servers::gmail(&address);
+        assert_eq!(client.imap_token(&servers).unwrap(), "temporary");
+        servers.smtp.host = "smtp.example.org".into();
+        assert!(client.imap_token(&servers).is_err());
+        servers = crate::servers::gmail(&address);
+        servers.imap.port = 143;
+        assert!(client.imap_token(&servers).is_err());
+        assert!(
+            client
+                .imap_token(&crate::servers::gmail("b@example.org"))
+                .is_err()
+        );
+        client.forget_access("temporary");
+        assert!(client.cached_access().is_none());
     }
 
     #[test]

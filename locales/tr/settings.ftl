@@ -770,6 +770,7 @@ settings-account-servers-detail = Gelen { $incoming }, giden { $outgoing }. Bunl
 settings-account-token-detail = Fastmail’den bir API belirteciyle oturum açar. Eskisi çalışmayı bıraktıysa yenisini oluşturun.
 settings-account-password-detail = Parolası veya bir API anahtarıyla oturum açar.
 settings-account-sign-in-microsoft = Tarayıcınızda Microsoft ile oturum açar.
+settings-account-sign-in-google-imap = Google ile tarayıcıda oturum açılır. Gelen posta IMAP, giden posta SMTP üzerinden çalışır.
 settings-account-sign-in-google = Tarayıcınızda Google ile oturum açar.
 # The group title above a Microsoft account's shared mailboxes: Microsoft 365 mailboxes
 # its user has Full Access to (such as support@), shown under Shared in the sidebar.

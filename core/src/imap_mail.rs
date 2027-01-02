@@ -3261,14 +3261,16 @@ pub enum Credential {
     Password(String),
     /// A Microsoft sign-in, which hands out access tokens for XOAUTH2.
     Microsoft(Arc<crate::microsoft::Tokens>),
+    Google(Arc<crate::gmail::Client>),
 }
 
 impl Credential {
     /// What to send for one sign-in. For a Microsoft account this may renew the access
     /// token, and is `SignedOut` when Microsoft has ended the sign-in.
-    fn secret(&self) -> Result<Secret> {
+    fn secret(&self, servers: &Servers) -> Result<Secret> {
         match self {
             Credential::Password(password) => Ok(Secret::Password(password.clone())),
+            Credential::Google(tokens) => Ok(Secret::Bearer(tokens.imap_token(servers)?)),
             Credential::Microsoft(tokens) => Ok(Secret::Bearer(tokens.access_token()?)),
         }
     }
@@ -3277,6 +3279,10 @@ impl Credential {
     /// and true is returned: that one is worth a try. A password is not tried again.
     fn refused(&self, secret: &Secret) -> bool {
         match (self, secret) {
+            (Credential::Google(tokens), Secret::Bearer(token)) => {
+                tokens.forget_access(token);
+                true
+            }
             (Credential::Microsoft(tokens), Secret::Bearer(token)) => {
                 tokens.forget_access(token);
                 true
@@ -4127,7 +4133,7 @@ impl Client {
                 return Err(crate::delegated::Unavailable::of(address));
             }
             // A sign-in Microsoft ended is the account's own (`SignedOut`, its id).
-            let secret = self.credential.secret()?;
+            let secret = self.credential.secret(&self.servers)?;
             let signed_in = delegate_refused(attempt(&secret), address, &self.refusals);
             return self.signed_in(signed_in, known);
         }
@@ -4138,13 +4144,13 @@ impl Client {
             }
             .into());
         }
-        let secret = self.credential.secret()?;
+        let secret = self.credential.secret(&self.servers)?;
         if spare {
             return self.signed_in(Ok(attempt(&secret)?), known);
         }
         let signed_in = match attempt(&secret) {
             Err(error) if error.is::<SignedOut>() && self.credential.refused(&secret) => {
-                let secret = self.credential.secret()?;
+                let secret = self.credential.secret(&self.servers)?;
                 attempt(&secret).map_err(|error| {
                     if error.is::<SignedOut>() {
                         self.credential.refused(&secret);
@@ -9550,13 +9556,13 @@ impl Client {
             send(&Secret::Password(password))
         } else {
             // A refused sign-in is before anything is sent, so a renewed token can be tried.
-            let secret = self.credential.secret()?;
+            let secret = self.credential.secret(&self.servers)?;
             match send(&secret) {
                 Err(error)
                     if error.is::<crate::smtp::AuthFailed>()
                         && self.credential.refused(&secret) =>
                 {
-                    let secret = self.credential.secret()?;
+                    let secret = self.credential.secret(&self.servers)?;
                     send(&secret).map_err(|error| {
                         if error.is::<crate::smtp::AuthFailed>() {
                             self.credential.refused(&secret);
@@ -9768,6 +9774,7 @@ impl Provider for Client {
     /// that signs in with a password has none Maille can see. Blocking (network).
     fn profile_photo(&self) -> Result<crate::mail::Photo> {
         match &self.credential {
+            Credential::Google(tokens) => tokens.profile_photo(),
             Credential::Microsoft(tokens) => crate::graph::my_photo(tokens.as_ref()),
             Credential::Password(_) => Ok(crate::mail::Photo::NoPhoto),
         }
@@ -11679,7 +11686,7 @@ fn idle_session(
     again: bool,
     watching: &mut bool,
 ) -> Result<Ended> {
-    let secret = credential.secret()?;
+    let secret = credential.secret(servers)?;
     let stream = secure_stream(servers)?;
     {
         let mut state = watch.state.lock().unwrap();

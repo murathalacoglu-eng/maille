@@ -1,5 +1,10 @@
 # Maille değişiklikleri
 
+## 0.5.1
+
+- Yeni Google hesaplarında oturum tarayıcıda açılır. Maille gelen postayı IMAP ile alır, gönderim için SMTP kullanır. Google uygulama şifresi gerekmez.
+- Maille, hesabı kaydetmeden önce Google'ın doğruladığı adresi ve IMAP girişini kontrol eder. [Google ile giriş](docs/google-oauth.md)
+
 ## 0.5.0
 
 - İleti arşivi hesap ve yıl bazında tutulur. Ekli iletilerin özgün MIME içeriği ayrı dosyalarda saklanır. Korunan yıllar büyük ekleri de indirme sırasına alır. [Yedekleme ve geri yükleme](docs/arsiv.md)
