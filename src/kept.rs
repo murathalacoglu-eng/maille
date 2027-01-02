@@ -40,7 +40,7 @@ fn fill_start(kind: FillKind) -> (StartFill, Pace) {
                 ..Pace::DEFAULT
             },
         ),
-        FillKind::GmailImap => (Backfill::start, GMAIL_IMAP_PACE),
+        FillKind::GmailImap | FillKind::GmailImapOAuth => (Backfill::start, GMAIL_IMAP_PACE),
     }
 }
 
@@ -2649,6 +2649,11 @@ mod tests {
             (FillKind::Imap, Backfill::start_eager as StartFill, None),
             (
                 FillKind::GmailImap,
+                Backfill::start,
+                GMAIL_IMAP_PACE.daily_bytes,
+            ),
+            (
+                FillKind::GmailImapOAuth,
                 Backfill::start,
                 GMAIL_IMAP_PACE.daily_bytes,
             ),

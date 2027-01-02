@@ -5662,6 +5662,10 @@ mod signing_in_again_tests {
         assert_eq!(saved.kind(), Kind::Imap);
         assert!(maille_core::accounts::is_google_imap(&saved));
         assert_eq!(
+            super::super::diagnostics::kind_of(&saved),
+            "Gmail over IMAP (OAuth)"
+        );
+        assert_eq!(
             crate::gmail::stored_refresh_token(&id).unwrap().as_deref(),
             Some("test-refresh")
         );

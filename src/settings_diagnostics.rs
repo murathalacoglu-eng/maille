@@ -688,7 +688,9 @@ fn fill_state(t: &Theme, state: Option<FillState>) -> (SharedString, Hsla) {
 /// The provider's logo for an account's kind, as Accounts shows it.
 fn kind_logo(t: &Theme, kind: AccountKind) -> AnyElement {
     let provider = match kind {
-        AccountKind::Gmail | AccountKind::GmailImap => Provider::Gmail,
+        AccountKind::Gmail | AccountKind::GmailImap | AccountKind::GmailImapOAuth => {
+            Provider::Gmail
+        }
         AccountKind::Microsoft => Provider::Microsoft,
         AccountKind::Jmap | AccountKind::Imap => Provider::Other,
     };
@@ -699,6 +701,7 @@ fn kind_logo(t: &Theme, kind: AccountKind) -> AnyElement {
 fn kind_name(kind: AccountKind) -> &'static str {
     match kind {
         AccountKind::GmailImap => "Gmail · IMAP",
+        AccountKind::GmailImapOAuth => "Gmail · IMAP · OAuth",
         kind => kind.name(),
     }
 }
