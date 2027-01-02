@@ -1039,6 +1039,11 @@ fn its_row_moves_and_resets_as_a_mailbox_does() {
     use crate::keyboard::Row as SidebarRow;
     let mut app = gpui::TestAppContext::single();
     let (_one, maille, cx) = signed_in(&mut app, inbox());
+    // Pinned shortcuts cannot be reordered. Exercise the reorderable tree.
+    maille.update(cx, |n, cx| {
+        n.sidebar_prefs.quick_folders = false;
+        cx.notify();
+    });
     let above = |cx: &mut gpui::VisualTestContext| {
         maille.read_with(cx, |n, _| {
             let rows = n.sidebar_now().rows();

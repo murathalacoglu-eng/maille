@@ -809,32 +809,28 @@ fn quick_folders_place_search_above_mail_and_switch_accounts_by_click() {
         .expect("search above list");
     assert!(search.left() > inbox.right());
     let mut previous = inbox;
-    for icon in [
-        "star",
-        "task-box",
-        "book-open",
-        "file-text",
-        "send",
-        "archive",
-        "clock",
-        "tag",
-        "ban",
-        "trash",
-    ] {
+    // Empty destinations are omitted, including reminders and snoozed.
+    for icon in ["send", "file-text"] {
         let bounds = cx
             .debug_bounds(format!("quick-folder-{icon}").leak())
             .expect(icon);
         assert!(bounds.top() >= previous.bottom());
         previous = bounds;
     }
+    for icon in ["task-box", "clock"] {
+        assert!(
+            cx.debug_bounds(format!("quick-folder-{icon}").leak())
+                .is_none()
+        );
+    }
     let account = cx.debug_bounds("quick-account-1").expect("second account");
     cx.simulate_click(account.center(), Modifiers::none());
     cx.run_until_parked();
     maille.read_with(cx, |m, _| assert_eq!(m.account_id, ids[1]));
-    let archive = cx.debug_bounds("quick-folder-archive").expect("archive");
-    cx.simulate_click(archive.center(), Modifiers::none());
+    let sent = cx.debug_bounds("quick-folder-send").expect("sent");
+    cx.simulate_click(sent.center(), Modifiers::none());
     cx.run_until_parked();
-    maille.read_with(cx, |m, _| assert_eq!(m.mailbox, View::Done));
+    maille.read_with(cx, |m, _| assert_eq!(m.mailbox, View::Sent));
 }
 
 #[test]
@@ -847,8 +843,9 @@ fn quick_folders_fit_short_windows_and_classic_layout_restores_search() {
     });
     frames(cx, 3);
     let trash = cx
-        .debug_bounds("quick-folder-trash")
-        .expect("last shortcut");
+        .debug_bounds("quick-folder-file-text")
+        .expect("last fixed shortcut");
+    assert!(cx.debug_bounds("quick-folder-clock").is_none());
     let view = maille.read_with(cx, |m, _| m.undocked_view());
     assert!(
         trash.bottom() <= view.bottom(),

@@ -1779,6 +1779,11 @@ fn the_band_lines_up_with_the_search_field_docked_and_floating() {
     use gpui::px;
     let mut app = gpui::TestAppContext::single();
     let (_one, _, maille, cx, _, _) = launched_in_spaces(&mut app);
+    // This layout keeps search in the sidebar instead of above the list.
+    maille.update(cx, |n, cx| {
+        n.sidebar_prefs.quick_folders = false;
+        cx.notify();
+    });
     with_more_spaces(&maille, cx, 10);
     let inset = crate::ui::to_screen(SIDEBAR_INSET);
     let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
@@ -2501,7 +2506,13 @@ fn launched_without_spaces(
         server_with("me@work.example", "w1"),
         server_with("me@home.example", "h1"),
     ];
-    super::app_tests::launched_with(app, &servers)
+    let (one, ids, maille, cx) = super::app_tests::launched_with(app, &servers);
+    // Exercise the optional Home band even where it defaults to hidden.
+    maille.update(cx, |n, cx| {
+        n.sidebar_prefs.show_space_switcher = true;
+        cx.notify();
+    });
+    (one, ids, maille, cx)
 }
 
 #[test]
@@ -2532,8 +2543,16 @@ fn with_no_spaces_the_switcher_shows_home_and_plus_and_nothing_else_changes() {
     let home = cx.debug_bounds("space-home").expect("Home");
     let add = cx.debug_bounds("space-new").expect("+");
     let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
-    assert!(near(home.left(), search.left()), "{home:?} {search:?}");
-    assert!(near(add.right(), search.right()), "{add:?} {search:?}");
+    if maille.read_with(cx, |n, _| n.sidebar_prefs.quick_folders) {
+        // Search is above the mail list. Both controls stay in the sidebar.
+        assert!(
+            home.right() <= add.left() && add.right() <= search.left(),
+            "{home:?} {add:?} {search:?}"
+        );
+    } else {
+        assert!(near(home.left(), search.left()), "{home:?} {search:?}");
+        assert!(near(add.right(), search.right()), "{add:?} {search:?}");
+    }
     // A click on Home does nothing: no Space is made, none shown.
     cx.simulate_click(home.center(), gpui::Modifiers::none());
     maille.read_with(cx, |n, _| {

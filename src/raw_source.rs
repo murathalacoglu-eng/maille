@@ -323,9 +323,13 @@ impl Maille {
         let Some(client) = client else {
             return;
         };
+        let db = self.db_of(&account);
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), move || {
-                let bytes = download_original(&*client, &key, &message_id)?;
+                let bytes = match db.and_then(|store| store.original(&key)) {
+                    Some(bytes) => bytes,
+                    None => download_original(&*client, &key, &message_id)?,
+                };
                 Ok::<RawMessage, anyhow::Error>(RawMessage::from_bytes(bytes))
             })
             .await;

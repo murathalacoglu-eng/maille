@@ -115,6 +115,8 @@ mod account_folders;
 
 #[path = "accounts.rs"]
 mod accounts;
+#[path = "central_signature.rs"]
+mod central_signature;
 
 #[path = "apple_contacts.rs"]
 mod apple_contacts;
@@ -2568,6 +2570,7 @@ pub struct Maille {
     /// The swipes' actions (Settings › General), and the row being swiped (`swiping.rs`).
     swipes: crate::swipe::Swipes,
     /// The desktop's own sidebar preferences (`sidebar_prefs`).
+    central: central_signature::Managed,
     pub(super) sidebar_prefs: crate::sidebar_prefs::SidebarPrefs,
     pub(super) sort_menu: bool,
     pub(super) folded_dates: Vec<crate::when::Age>,
@@ -3444,6 +3447,7 @@ impl Maille {
             kept_groups: Default::default(),
             composer_place: crate::composer_place::load(),
             swipes: crate::swipe::load(),
+            central: central_signature::Managed::load(),
             sidebar_prefs: crate::sidebar_prefs::load(),
             sort_menu: false,
             folded_dates: Vec::new(),

@@ -67,12 +67,14 @@ Source: "..\LICENSE"; DestDir: "{app}"
 Source: "..\NOTICE.md"; DestDir: "{app}"
 Source: "..\APP_STORE_EXCEPTION.md"; DestDir: "{app}"
 Source: "..\docs\license-history\*.txt"; DestDir: "{app}\docs\license-history"
+Source: "{#SourceDir}\Maille-Arsiv.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; The assistants' helper (src/bin/maille-mcp.rs), started by assistants from here.
 Source: "{#SourceDir}\maille-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Microsoft's WebView2 installer, run only on a PC without WebView2 (a few Windows 10s).
 Source: "{#SourceDir}\MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsWebView2
 
 [Icons]
+Name: "{autoprograms}\Maille Arşiv"; Filename: "{app}\Maille-Arsiv.exe"
 ; The id Windows knows Maille's toasts and taskbar button by (src/notify_windows.rs).
 Name: "{autoprograms}\Maille"; Filename: "{app}\maille.exe"; AppUserModelID: "io.github.murathalacoglu_eng.maille"
 Name: "{autodesktop}\Maille"; Filename: "{app}\maille.exe"; AppUserModelID: "io.github.murathalacoglu_eng.maille"; Tasks: desktopicon

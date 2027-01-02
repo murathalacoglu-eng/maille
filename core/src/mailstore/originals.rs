@@ -590,7 +590,7 @@ impl MailStore {
         result.map(|_| ())
     }
 
-    pub(crate) fn original(&self, key: &str) -> Option<Vec<u8>> {
+    pub fn original(&self, key: &str) -> Option<Vec<u8>> {
         if key.is_empty() || !self.originals.load(Ordering::SeqCst) {
             return None;
         }

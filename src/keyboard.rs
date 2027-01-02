@@ -90,6 +90,8 @@ impl Listed {
 /// What the sidebar draws, as `Maille::sidebar` draws it.
 pub struct Sidebar<'a> {
     pub quick: bool,
+    /// Empty system shortcuts only. User-created folders remain drop targets.
+    pub empty_quick: Vec<Row>,
     pub active_filter: Option<QuickFilter>,
     /// The accounts' ids, in the sidebar's order.
     pub accounts: Vec<String>,
@@ -524,7 +526,7 @@ impl Sidebar<'_> {
         let mut listed = self.arranged(section);
         listed.retain(|row| {
             self.revealing.contains(&section)
-                || !self.is_hidden(*row)
+                || (!self.is_hidden(*row) && !(self.quick && self.empty_quick.contains(&row.row())))
                 || match *row {
                     Listed::Mailbox(view) => view == self.mailbox,
                     Listed::Subscriptions => self.subscriptions_open,
@@ -678,6 +680,13 @@ impl Sidebar<'_> {
     /// Whether the user can hide this mailbox (or show it again) now.
     pub fn can_hide(&self, row: impl Into<Listed>) -> bool {
         let row = row.into();
+        if self.quick
+            && row
+                .view()
+                .is_some_and(|view| matches!(view.base(), View::Inbox | View::Sent | View::Drafts))
+        {
+            return false;
+        }
         let inbox = row.view().is_some_and(|view| view.base() == View::Inbox);
         row.name().is_some() && (!inbox || self.inbox_hideable())
     }
@@ -1003,11 +1012,11 @@ impl Sidebar<'_> {
             } else {
                 mailbox(View::Inbox)
             },
+            mailbox(View::Sent),
+            mailbox(View::Drafts),
             mailbox(View::Starred),
             mailbox(View::Reminders),
             Row::Filter(QuickFilter::Reading),
-            mailbox(View::Drafts),
-            mailbox(View::Sent),
             mailbox(View::Done),
             mailbox(View::Snoozed),
             important,
@@ -1016,7 +1025,14 @@ impl Sidebar<'_> {
         ]
         .into_iter()
         .filter(|row| match row {
-            Row::Mailbox(view) => !self.is_hidden(*view) || *view == self.mailbox,
+            Row::Mailbox(view) => {
+                *view == self.mailbox
+                    || matches!(view.base(), View::Inbox | View::Sent | View::Drafts)
+                    || (!self.is_hidden(*view) && !self.empty_quick.contains(row))
+            }
+            Row::Filter(filter) => {
+                self.active_filter == Some(*filter) || !self.empty_quick.contains(row)
+            }
             _ => true,
         })
         .collect()
@@ -1119,6 +1135,7 @@ impl Sidebar<'_> {
     /// `rows` with nothing folded away or hidden: everywhere the sidebar can go.
     pub fn every_row(self) -> Vec<Row> {
         Sidebar {
+            empty_quick: Vec::new(),
             collapsed: &[],
             hidden: &[],
             ..self
@@ -1407,6 +1424,7 @@ mod tests {
     fn sidebar<'a>(accounts: &[String], collapsed: &'a [String], mailbox: View) -> Sidebar<'a> {
         Sidebar {
             quick: false,
+            empty_quick: Vec::new(),
             active_filter: None,
             accounts: accounts.to_vec(),
             shown: "",
@@ -1458,11 +1476,11 @@ mod tests {
             let rows = bar.rows();
             let expected = [
                 if every { Row::AllInboxes } else { scope(Inbox) },
+                scope(Sent),
+                scope(Drafts),
                 scope(Starred),
                 scope(Reminders),
                 Filter(QuickFilter::Reading),
-                scope(Drafts),
-                scope(Sent),
                 scope(Done),
                 scope(Snoozed),
                 scope(Important),
@@ -1476,6 +1494,37 @@ mod tests {
             assert!(rows.contains(&scope(Label(0))));
             assert_eq!(bar.here(), rows[1]);
         }
+    }
+
+    #[test]
+    fn empty_shortcuts_do_not_leak_back_into_the_tree_or_disappear_while_open() {
+        use Row::Mailbox;
+        use View::*;
+        let accounts = ids(2);
+        let hidden = ["sent".into(), "drafts".into(), "inbox".into()];
+        let mut bar = Sidebar {
+            quick: true,
+            hidden: &hidden,
+            ..sidebar(&accounts, &[], Inbox)
+        };
+        bar.empty_quick = bar.quick_rows().into_iter().skip(3).collect();
+        assert_eq!(
+            bar.quick_rows(),
+            [Mailbox(Inbox), Mailbox(Sent), Mailbox(Drafts)]
+        );
+        assert!(!bar.rows().contains(&Mailbox(Trash)));
+        assert!(bar.rows().contains(&Mailbox(Label(0))));
+        bar.mailbox = Trash;
+        assert_eq!(
+            bar.rows().iter().filter(|r| **r == Mailbox(Trash)).count(),
+            1
+        );
+        bar.mailbox = Inbox;
+        bar.empty_quick.retain(|r| *r != Mailbox(Trash));
+        assert_eq!(
+            bar.rows().iter().filter(|r| **r == Mailbox(Trash)).count(),
+            1
+        );
     }
 
     #[test]

@@ -61,6 +61,7 @@ pub mod avatars;
 pub mod backup;
 pub mod bimi;
 pub mod blocking;
+pub mod central_signature;
 pub mod codes;
 pub mod composing;
 pub mod contacts;

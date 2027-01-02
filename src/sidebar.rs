@@ -684,7 +684,8 @@ impl Maille {
     /// What the sidebar shows now, for the keyboard.
     pub(super) fn sidebar_now(&self) -> keyboard::Sidebar<'_> {
         let every = self.every_mode();
-        keyboard::Sidebar {
+        let mut bar = keyboard::Sidebar {
+            empty_quick: Vec::new(),
             quick: self.sidebar_prefs.quick_folders,
             active_filter: self.quick_filter(),
             // The Space shown's: its rows, and ⌘1 to ⌘9.
@@ -744,7 +745,63 @@ impl Maille {
                 .map(|m| m.id)
                 .collect(),
             smart_open: self.smart_shown().map(|m| m.id.clone()),
+        };
+        if bar.quick && !bar.demo {
+            let mut present = maille_core::mailstore::Presence::default();
+            let in_scope = |id: &str| {
+                if every {
+                    bar.accounts.iter().any(|a| a == id)
+                } else {
+                    id == self.account_id
+                }
+            };
+            let mut known = false;
+            for (id, db) in &self.dbs {
+                if in_scope(id)
+                    && let Some(p) = db.sidebar_presence()
+                {
+                    known = true;
+                    present.include(p);
+                }
+            }
+            let mut empty = Vec::new();
+            for row in bar.quick_rows() {
+                let visible = match &row {
+                    SidebarRow::Mailbox(v) => {
+                        let base = v.base();
+                        if matches!(base, View::Snoozed | View::Reminders) {
+                            self.snoozed.iter().chain(&self.snoozed_elsewhere).any(|s| {
+                                s.no_reply == (base == View::Reminders)
+                                    && in_scope(super::threads::owner_of(s, &self.account_id))
+                            })
+                        } else {
+                            !known
+                                || present.has(base)
+                                || self.cache.get(v).is_some_and(|m| !m.is_empty())
+                                || (base == View::Spam
+                                    && if every {
+                                        self.every_count(*v).is_some()
+                                    } else {
+                                        self.counts.get("SPAM").is_some_and(|c| c.0 > 0)
+                                    })
+                        }
+                    }
+                    SidebarRow::Filter(key) => {
+                        !known
+                            || match key {
+                                keyboard::QuickFilter::Reading => present.unread(),
+                                keyboard::QuickFilter::FlaggedUnread => present.flagged_unread(),
+                            }
+                    }
+                    _ => true,
+                };
+                if !visible {
+                    empty.push(row);
+                }
+            }
+            bar.empty_quick = empty;
         }
+        bar
     }
 
     /// The labels chosen for Done to file into (`keyboard::Sidebar::archive_labels`), by
@@ -1573,6 +1630,11 @@ impl Maille {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let (row, moving, ..) = &line;
+        // Folding can finish between computing the lines and building their
+        // elements. Do not restart the animation on a now-hidden child.
+        if matches!(moving, Some((false, _))) && self.label_moving(row).is_none() {
+            return None;
+        }
         let view = row.label.view;
         let list = label_list(section);
         // A row read as folding is drawn so, though the fold has ended since: at its full
@@ -2622,10 +2684,12 @@ impl Maille {
         // Pinned destinations never take part in folding or reordering. Mail drops
         // keep the same folder, account and draft restrictions as the regular tree.
         let quick = bar.quick_rows();
-        // On smaller laptops keep all eleven shortcuts within reach. Use the
+        // On smaller laptops keep the current shortcuts within reach. Use the
         // effective window height so this also adapts to display scaling.
         let height = self.frame.map_or(800., |f| from_screen(f.size.height));
-        let quick_height = ((height - 224.) / 11.).floor().clamp(NAV_ROW, 39.);
+        let quick_height = ((height - 224.) / quick.len().max(1) as f32)
+            .floor()
+            .clamp(NAV_ROW, 39.);
         let quick_elements: Vec<AnyElement> = quick
             .iter()
             .enumerate()

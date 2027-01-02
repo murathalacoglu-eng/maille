@@ -33,3 +33,13 @@ Yıl kopyası, hesap oturumu, bekleyen gönderimler, taslaklar, ayarlar ve kişi
 ## Arama
 
 Örnek sorgular arasında **yıl:2025 fatura**, **kimden:ayşe**, **kime:deniz**, **konu:teklif**, **ek:pdf**, **boyut:>5MB** ve **okunmamış:evet** bulunur. İndirilmemiş eklerin içi aranamaz. Metin çıkarma, 16 MiB sınırındaki iletilerde en fazla dört adet, her biri en çok 2 MiB olan PDF, DOCX ve XLSX belgesi ve toplam 64 KiB metinle sınırlıdır. Taranmış görüntüler OCR işleminden geçirilmez.
+
+## Eşitleme ve denetleme
+
+Hesap ayarlarında **Posta eşitleme** satırı o sırada bilinen konuşmaların durumunu gösterir. Sunucudaki liste genişledikçe toplam değişebilir. **Eksikleri tamamla** indirme işini uyandırır. Sunucu bekleme süresi ve büyük ek sınırı geçerliliğini korur.
+
+**Arşiv bütünlüğü → Doğrula** ile yıllık veritabanları, hesap eşleşmesi ve yerel kayıtlar kontrol edilir. Denetimin geçmesi sunucudaki bütün iletilerin ve ertelenen eklerin indirildiğini kanıtlamaz. **Arşivde tut** seçeneği ve bağımsız bir yedek olmadan sunucudaki tek kopyayı silmeyin.
+
+## Başka bir bilgisayarda okumak
+
+Windows 10 veya 11 x64 üzerinde `Maille-Arsiv.exe` uygulamasını çalıştırın ve kopyalanan yılın `messages.db` dosyasını seçin. Araç hesabı eklemeden, salt okunur olarak 100 ileti gösterir. Sonraki sayfaya geçebilir veya gönderende, alıcılarda, konuda, düz metinde ve ek adlarında arayabilirsiniz. Ekleri açmaz ve uzak içeriği yüklemez. Yüksek hacimli dizin araması ana uygulamadadır. Yedekleme için bir tek veritabanı dosyası yerine uygulamayı kapatıp yılın **tam klasörünü** kopyalayın.

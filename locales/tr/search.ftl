@@ -13,13 +13,13 @@ search-forget-recent = Son aramalardan kaldır
 
 # What each search tip finds. The operator before it (from:, has:attachment) is typed
 # as is and stays in English.
-search-tip-from = Birinden gelen
-search-tip-subject = Konuda
-search-tip-in = Bir klasör ya da etikette
-search-tip-attachment = Ekli olanlar
+search-tip-from = Gönderen (kimden:)
+search-tip-subject = Konu satırı (konu:)
+search-tip-in = Klasör veya etiket (klasör:)
+search-tip-attachment = Ekli iletiler (ekli:evet)
 search-tip-note = Notlu
 search-tip-unread = Yalnızca okunmamışlar
-search-tip-after = Bir tarihten itibaren: 2026, 2026-03-15, Mart 2026
+search-tip-after = Tarih filtresi (yıl:2026, önce:2026-03-15, itibaren:2026-01-01)
 search-tip-combine = Bir kelimeyi hariç tut ya da ikisinden birini bul
 search-tip-combine-words = -kelime  a OR b
 

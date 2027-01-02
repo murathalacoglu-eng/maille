@@ -2272,6 +2272,7 @@ impl Maille {
         }
         self.abandon_sends(&account);
         self.forget_subscriptions(&account, cx);
+        self.central.forget(&account);
         self.wipe_account(&account, cx);
         maille_core::accounts::remove(&mut self.settings, &account);
         crate::gmail_sorting::set(&account, false);
@@ -2497,6 +2498,7 @@ impl Maille {
         }
         self.abandon_sends(&account);
         self.forget_subscriptions(&account, cx);
+        self.central.forget(&account);
         self.wipe_account(&account, cx);
         self.settings.accounts.retain(|a| a.id != account);
         self.settings.muted_accounts.remove(&account);

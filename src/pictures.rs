@@ -1683,14 +1683,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_user_has_only_apple_contacts_and_business_logos_on() {
+    fn a_new_user_has_no_remote_avatar_source_on() {
         let all = maille_core::avatars::normalize(&[]);
         let on: Vec<&str> = all
             .iter()
             .filter(|s| s.enabled)
             .map(|s| s.id.as_str())
             .collect();
-        assert_eq!(on, ["apple", "business"]);
+        assert_eq!(on, ["apple"]);
         assert_eq!(all.len(), Source::ALL.len());
     }
 

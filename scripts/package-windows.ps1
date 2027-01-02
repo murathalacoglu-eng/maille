@@ -36,6 +36,8 @@ if ($WebViewLoader) {
     if ($loader -ne $dest) { Copy-Item -LiteralPath $loader -Destination $dest -Force }
     $options += '/DDynamicWebView'
 }
+& "$PSScriptRoot\build-archive-reader.ps1" -OutputDir $SourceDir | Out-Null
 & $Compiler @options "$root\windows\installer.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+Copy-Item -LiteralPath "$SourceDir\Maille-Arsiv.exe" -Destination "$root\dist\Maille-Arsiv.exe" -Force
 Get-Item -LiteralPath "$root\dist\Maille-Setup-$version.exe"

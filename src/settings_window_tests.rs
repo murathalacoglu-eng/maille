@@ -2142,13 +2142,16 @@ fn spaces_page_without_spaces_draws_the_illustration_points_button_and_switch() 
     for pair in order.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top(), "{pair:?}");
     }
-    // The switch flips the setting, and the main window's band follows.
-    press(settings, &mut scx, "space-switcher-shown", "space");
-    maille.read_with(&scx, |n, _| {
-        assert!(!n.sidebar_prefs.show_space_switcher && !n.band_shown())
-    });
-    press(settings, &mut scx, "space-switcher-shown", "space");
-    maille.read_with(&scx, |n, _| assert!(n.band_shown()));
+    // Windows starts with the switcher hidden. Check both transitions
+    // from the platform default and verify the main window follows.
+    let initial = maille.read_with(&scx, |n, _| n.sidebar_prefs.show_space_switcher);
+    for expected in [!initial, initial] {
+        press(settings, &mut scx, "space-switcher-shown", "space");
+        maille.read_with(&scx, |n, _| {
+            assert_eq!(n.sidebar_prefs.show_space_switcher, expected);
+            assert_eq!(n.band_shown(), expected);
+        });
+    }
 }
 
 #[test]

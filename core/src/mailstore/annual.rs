@@ -8,6 +8,8 @@ use std::{
     io::Read as _,
 };
 pub(super) mod find;
+mod health;
+pub use health::{ArchiveStats, YearStats};
 const MAX: usize = 128 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct YearInfo {
@@ -212,6 +214,9 @@ fn external(folder: &Path, name: &str) -> PathBuf {
 pub(super) fn wire(root: &Path, name: &str) -> Result<Vec<u8>> {
     let folder = folder_for_wire(root, name)?;
     let db = connection(&folder, false)?;
+    read_wire(&db, &folder, name)
+}
+fn read_wire(db: &Connection, folder: &Path, name: &str) -> Result<Vec<u8>> {
     let data: Option<Vec<u8>> = db.query_row(
         "SELECT compressed FROM originals WHERE name=?1",
         [name],
@@ -600,6 +605,9 @@ impl MailStore {
             .spawn(move || {
                 let mut tick = 0usize;
                 let mut last_index = Instant::now();
+                let mut last_scan = Instant::now();
+                let mut last_sidebar = Instant::now();
+                let mut more_masks = true;
                 let mut changed = HashSet::new();
                 loop {
                     let Some(db) = weak.upgrade() else { break };
@@ -610,7 +618,12 @@ impl MailStore {
                         if tick == 0 {
                             db.annual_open()?;
                         }
-                        if tick % 12 == 0 {
+                        if more_masks || last_sidebar.elapsed() >= Duration::from_secs(1) {
+                            more_masks = db.refresh_presence().unwrap_or(false);
+                            last_sidebar = Instant::now();
+                        }
+                        if tick == 0 || last_scan.elapsed() >= Duration::from_secs(24) {
+                            last_scan = Instant::now();
                             db.discover_years(&mut changed)?;
                         }
                         let count = db.year_batch(&mut changed)?;
@@ -632,6 +645,7 @@ impl MailStore {
                         tick = tick.wrapping_add(1);
                     }
                     let delay = match result {
+                        Ok(0) if more_masks => 30,
                         Ok(0) => 2000,
                         Ok(_) => 30,
                         Err(_) => {
@@ -841,7 +855,7 @@ impl MailStore {
             }
             let protected: bool =
                 db.query_row("SELECT protected FROM metadata", [], |r| r.get(0))?;
-            if !folder.join("search/meta.json").exists()
+            if !find::available(&folder)
                 || db.query_row("SELECT EXISTS(SELECT 1 FROM changed)", [], |r| {
                     r.get::<_, bool>(0)
                 })?
@@ -894,7 +908,7 @@ impl MailStore {
                     folder_for_wire(root, &name)? == year_path(root, year),
                     "wrong folder"
                 );
-                let raw = wire(root, &name)?;
+                let raw = read_wire(db, &year_path(root, year), &name)?;
                 anyhow::ensure!(
                     digest.as_deref() == Some(Sha256::digest(&raw).as_slice()),
                     "invalid original"
@@ -1067,6 +1081,9 @@ mod tests {
         let q = Query::parse("attachmentneedle").unwrap();
         assert_eq!(find::hits(&db, &q, 10), ["a"]);
         assert_eq!(db.search(&q, 10, |_| None).unwrap().len(), 1);
+        let stats = db.verify_archive().unwrap();
+        assert_eq!(stats.years[0].originals, 1);
+        assert!(stats.years[0].bytes > 0);
         let broken = fresh("me@example.org");
         let copy = year_path(&originals::root(&broken.path), y.year);
         copy_folder(&folder, &copy);
@@ -1080,6 +1097,7 @@ mod tests {
             .unwrap();
         fs::write(external(&copy, &filename), b"bad data").unwrap();
         broken.discover_years(&mut changed).unwrap();
+        assert!(broken.verify_archive().is_err());
         assert!(broken.years().is_empty());
         assert!(broken.thread("a").unwrap().is_none());
         for email in ["other@example.org", "me@example.org"] {

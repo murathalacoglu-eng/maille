@@ -923,6 +923,11 @@ impl Maille {
         if narrow.no_split != was.no_split && !self.look.no_split {
             let before = (self.list_open, self.focus_restore);
             self.reset_list();
+            // Keep an open message (including a note being edited) in view
+            // when the account rail leaves room for a single pane.
+            if narrow.no_split && reading {
+                self.list_open = false;
+            }
             if for_ask {
                 // The conversation stays in view: it is what the panel is asked about.
                 self.list_open = !reading;
@@ -1240,7 +1245,7 @@ impl Maille {
         };
         let office = self.office_list();
         let light = office && !t.dark && !t.heightened;
-        let lit_ground = if light {
+        let lit_ground = if light && tint.is_none() {
             crate::theme::c(0xcfe8f8, 1.)
         } else {
             wash(t.selected)

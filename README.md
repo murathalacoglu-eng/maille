@@ -6,11 +6,16 @@ Maille, Rust ve GPUI ile yazılmış bir masaüstü e-posta istemcisidir. Window
 
 ## Windows kurulumu
 
-Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.5.1.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
+Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.6.0.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
 
 Kurulum dosyası kaynak kodu arşivine dahil değildir. Yerel derlemede `dist` klasöründe oluşturulur.
 
 ## Kullanım
+
+- **Hızlı klasörler** görünümünde Gelen Kutusu, Gönderilenler ve Taslaklar üstte sabittir. Diğer sistem kısayolları içerik varsa görünür. Açık klasör, son ileti taşındığında siz başka bir yere geçene kadar görünür kalır. Oluşturduğunuz klasörler boşken de taşıma hedefidir.
+- **Tarih ve ek filtrelerini** birlikte kullanabilirsiniz. Örneğin `kimden:tedarikci ekli:evet yıl:2026 -konu:iptal` veya `itibaren:2026-01-01 önce:2026-02-01`.
+- **[Merkezi imza](docs/merkezi-imza.md)** isteğe bağlıdır. Etkinleştirilen hesabın adresi tanımladığınız HTTPS servisine gönderilir. Yeni iletiler sunucudaki görselin son geçerli yerel kopyasını gömülü ek olarak kullanır.
+- **[Yıllık arşiv ve doğrulama](docs/arsiv.md)** için hesap ayarlarını açın. Bir yılın kopyasını çevrimdışı okumak için `Maille-Arsiv.exe` kullanabilirsiniz.
 
 - **Google ve Microsoft hesapları** için Hesap ekle ekranında ilgili sağlayıcıyı seçin. İlk kurulum gerekiyorsa [Google JSON dosyasını seçin](docs/google-oauth.md) veya [Microsoft istemci kimliğini yapıştırın](docs/microsoft-oauth.md). Sonraki girişler tarayıcıda açılır.
 - **Outlook 2016** temasını Ayarlar → Görünüm → Renkler bölümünden seçin. Klasik görünüm için açık modu kullanın.

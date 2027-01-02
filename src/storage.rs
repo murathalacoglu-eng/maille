@@ -31,6 +31,7 @@ pub struct AccountUse {
 /// Every account's mail on this device, and its drive.
 #[derive(Debug, Clone, Default)]
 pub struct Usage {
+    pub archives: HashMap<String, maille_core::mailstore::ArchiveStats>,
     pub accounts: HashMap<String, AccountUse>,
     pub drive: Option<Drive>,
 }
@@ -72,6 +73,9 @@ pub fn measure(accounts: Vec<AccountFiles>) -> Usage {
     for (id, store, db) in accounts {
         if let Some(db) = &db {
             db.flush(deadline);
+            if let Ok(stats) = db.archive_stats() {
+                usage.archives.insert(id.clone(), stats);
+            }
         }
         let bytes = store.as_deref().map_or(0, Store::size_on_disk);
         let kept = db.and_then(|db| db.kept().ok());

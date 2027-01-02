@@ -624,7 +624,16 @@ fn localized(text: &str) -> String {
             let Some((field, value)) = s.split_once(':') else {
                 return s.to_owned();
             };
-            match field.to_lowercase().as_str() {
+            // Retain the exclusion sign on translated fields and leave quoted text alone.
+            let (minus, field) = field.strip_prefix('-').map_or(("", field), |f| ("-", f));
+            let field = field.replace('İ', "i").to_lowercase();
+            let canonical: String = match field.as_str() {
+                "önce" | "once" => format!("before:{value}"),
+                "sonra" | "itibaren" => format!("after:{value}"),
+                "ekli" if value == "evet" => "has:attachment".into(),
+                "yıldızlı" | "yildizli" if value == "evet" => "is:starred".into(),
+                "bilgi" => format!("cc:{value}"),
+                "gizli" => format!("bcc:{value}"),
                 "kimden" => format!("from:{value}"),
                 "kime" => format!("to:{value}"),
                 "konu" => format!("subject:{value}"),
@@ -637,14 +646,15 @@ fn localized(text: &str) -> String {
                 "boyut" if value.starts_with('<') => {
                     format!("smaller:{}", value[1..].trim_end_matches(['B', 'b']))
                 }
-                "yıl" | "yil" => match value.parse::<i32>() {
+                "yıl" | "yil" if minus.is_empty() => match value.parse::<i32>() {
                     Ok(y) if (1000..9999).contains(&y) => {
                         format!("after:{y}/01/01 before:{}/01/01", y + 1)
                     }
                     _ => s.into(),
                 },
-                _ => s.into(),
-            }
+                _ => return s.into(),
+            };
+            format!("{minus}{canonical}")
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -1233,6 +1243,22 @@ mod tests {
         // A name with "me" in it, or no address to put in, stays as typed.
         assert_eq!(mine("from:megan"), written("from:megan"));
         assert_eq!(read("from:me").with_me(&[]).to_string(), written("from:me"));
+    }
+
+    #[test]
+    fn turkish_filters_match_their_canonical_form() {
+        assert_eq!(
+            written(
+                "KİMDEN:a ekli:evet -konu:test önce:2027-01-01 itibaren:2026-01-01 yıldızlı:evet"
+            ),
+            written(
+                "from:a has:attachment -subject:test before:2027-01-01 after:2026-01-01 is:starred"
+            )
+        );
+        assert_eq!(
+            localized(r#"konu:"özet önce:2026" -ekli:evet"#),
+            r#"subject:"özet önce:2026" -has:attachment"#
+        );
     }
 
     #[test]

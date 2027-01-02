@@ -21,6 +21,8 @@
 //! ids or keys.
 
 mod annual;
+mod presence;
+pub use presence::Presence;
 mod answers;
 mod backfill;
 mod files;
@@ -30,7 +32,7 @@ mod lanes;
 mod lists;
 mod near;
 mod network;
-pub use annual::YearInfo;
+pub use annual::{ArchiveStats, YearInfo, YearStats};
 mod originals;
 pub use originals::archive_dir;
 mod overlap;
@@ -228,6 +230,7 @@ pub struct MailStore {
     closed: AtomicBool,
     annual: std::sync::OnceLock<String>,
     year_status: Mutex<Vec<YearInfo>>,
+    sidebar_snapshot: Mutex<(u64, Option<Presence>)>,
     year_contacts: std::sync::OnceLock<std::sync::Weak<crate::contacts::Contacts>>,
     originals: AtomicBool,
     attachment_limit: std::sync::atomic::AtomicU64,
@@ -323,6 +326,7 @@ impl MailStore {
         migrate(&mut connection)?;
         parts::install(&connection)?;
         originals::install(&connection)?;
+        presence::install(&connection)?;
         annual::install(&connection)?;
         annual::register(&connection, path)?;
         let writer_path = path.to_owned();
@@ -436,6 +440,7 @@ impl MailStore {
             closed: AtomicBool::new(false),
             annual: Default::default(),
             year_status: Default::default(),
+            sidebar_snapshot: Default::default(),
             year_contacts: Default::default(),
             originals: AtomicBool::new(false),
             attachment_limit: std::sync::atomic::AtomicU64::new(2 * 1024 * 1024),
@@ -1117,6 +1122,7 @@ impl MailStore {
     /// that change alone. For the main thread.
     pub fn relabel_soon(&self, thread_id: &str, add: Vec<String>, remove: Vec<String>) {
         let id = thread_id.to_string();
+        self.hint_destination(&add, &remove);
         self.queue(Lane::Main, Job::Relabel(Relabel { id, add, remove }));
     }
 
@@ -2395,6 +2401,7 @@ pub(crate) fn note_done(client: &mail::Client, db: &MailStore) -> Result<()> {
     }
     db.write(move |tx| {
         set_value(tx, DONE_LABEL, &now)?;
+        tx.execute("UPDATE sidebar_presence SET mask=NULL", [])?;
         let mut names = std::collections::BTreeSet::new();
         for kept in mailboxes(tx)?.iter().filter(|m| m.view == View::Done) {
             place_in(tx, kept, &kept_for(tx, kept, None)?)?;

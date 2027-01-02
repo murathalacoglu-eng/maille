@@ -1,5 +1,13 @@
 # Maille değişiklikleri
 
+## 0.6.0
+
+- Hızlı klasörlerin başına Gelen Kutusu, Gönderilenler ve Taslaklar sabitlendi. Boş sistem kısayolları gizleniyor. İleti taşıma ve geri alma menüye yansıyor.
+- Hesap ayarlarına indirme durumu, eksikleri tamamlama, yıllık boyutlar ve arşiv doğrulaması eklendi. Windows paketi salt okunur Maille Arşiv uygulamasını içeriyor.
+- Yıllık Tantivy dizinlerinde birleştirme tamamlanıyor. Türkçe aramaya tarih, ek ve yıldız filtreleri ile kişi ve klasör önerileri eklendi.
+- Hesaba özel merkezi imza HTTPS üzerinden PNG veya JPEG alıyor. Resim sabit piksel ölçüleriyle iletiye gömülüyor.
+- Dar görünümde okuma alanı, seçili renkli satırlar ve açık temadaki metin kontrastı düzeltildi.
+
 ## 0.5.1
 
 - Yeni Google hesaplarında oturum tarayıcıda açılır. Maille gelen postayı IMAP ile alır, gönderim için SMTP kullanır. Google uygulama şifresi gerekmez.

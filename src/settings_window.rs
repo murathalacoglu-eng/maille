@@ -328,6 +328,9 @@ pub(super) struct SettingsWindow {
     sig_pick: Option<SigPick>,
     sig_mode: SigMode,
     /// The picked signature's name, and which signature it holds.
+    central_url: Entity<TextInput>,
+    central_for: Option<String>,
+    central_image: Option<(String, Option<Arc<gpui::Image>>)>,
     sig_name: Entity<TextInput>,
     sig_name_for: Option<String>,
     /// Composing › Addresses: the name mail from the shown account's own address goes out
@@ -494,6 +497,8 @@ pub(super) struct SettingsWindow {
     /// measured.
     usage: Option<std::rc::Rc<crate::storage::Usage>>,
     usage_reading: bool,
+    archive_check: HashMap<String, Option<SharedString>>,
+    rates: HashMap<String, (Instant, u64, u64)>,
     /// Counts each time `usage` is forgotten, so a measure begun before is dropped.
     usage_asked: u64,
     /// Privacy & Security shows its Blocked senders page (with Back) instead of itself.
@@ -734,6 +739,7 @@ impl SettingsWindow {
                 input
             })
         };
+        let central_url = field(cx, || "https://…".into());
         let sig_name = field(cx, || t!("settings-signature-name-placeholder"));
         let own_name = field(cx, || t!("settings-address-name-placeholder"));
         let template_name = field(cx, || t!("compose-templates-name"));
@@ -970,6 +976,9 @@ impl SettingsWindow {
             sig_account: None,
             sig_pick,
             sig_mode,
+            central_url,
+            central_for: None,
+            central_image: None,
             sig_name,
             sig_name_for: None,
             own_name,
@@ -1109,6 +1118,8 @@ impl SettingsWindow {
             blocked_reading: false,
             usage: None,
             usage_reading: false,
+            archive_check: Default::default(),
+            rates: Default::default(),
             usage_asked: 0,
             diagnostics: None,
             diagnostics_reading: false,
@@ -8983,12 +8994,218 @@ impl SettingsWindow {
             })),
         );
         let mut rows = vec![keep_row, used_row];
+        let stats = usage.archives.get(account);
+        let pending_db = self.owner.read(cx).db_of(account);
+        if let Some(db) = pending_db {
+            let (progress, received) = {
+                let owner = self.owner.read(cx);
+                (
+                    owner.fills.get(account).map(|f| f.progress()),
+                    owner
+                        .client_for(Some(account))
+                        .map_or(0, |c| c.downloaded()),
+                )
+            };
+            let mut status = String::new();
+            if let Some(p) = progress {
+                let remaining = p.without_messages;
+                let pct = if p.done {
+                    "100%".to_string()
+                } else if let Some(f) = super::kept::fill_fraction(&p) {
+                    format!("{}%", (f * 100.).floor().min(99.) as u32)
+                } else {
+                    "…".to_string()
+                };
+                let now = Instant::now();
+                let sample = self
+                    .rates
+                    .entry(account.to_owned())
+                    .or_insert((now, received, 0));
+                let elapsed = now.duration_since(sample.0).as_secs_f64();
+                if elapsed >= 2. {
+                    *sample = (
+                        now,
+                        received,
+                        (received.saturating_sub(sample.1) as f64 / elapsed) as u64,
+                    );
+                }
+                let speed = if p.running && !p.done { sample.2 } else { 0 };
+                status = t!(
+                    "settings-sync-stats",
+                    percent = pct,
+                    threads = p.threads.to_string(),
+                    remaining = remaining.to_string(),
+                    originals = p.originals_pending.to_string(),
+                    rate = crate::storage::size(speed)
+                )
+                .to_string();
+                if let Some(note) = super::kept::paused_note(&p, None) {
+                    status.push_str(&format!(" · {note}"));
+                }
+            }
+            let id = account.to_string();
+            let retry = t!("settings-sync-retry");
+            rows.push(row(
+                t,
+                &setting!(
+                    Accounts,
+                    "retry-missing-mail",
+                    "settings-sync-title",
+                    keywords = ["sync", "archive", "storage"],
+                    target_id = edit_account_target,
+                    available = has_account
+                )
+                .label(),
+                &status,
+                button(t, ButtonKind::Secondary, &retry, None)
+                    .id("retry-missing-mail")
+                    .a11y_button(retry.clone())
+                    .stop(self.stops.get("retry-missing-mail", cx), t)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.owner.update(cx, |owner, cx| {
+                            if let Some(job) = owner.fills.get(&id) {
+                                job.wake();
+                            }
+                            owner.refill(std::slice::from_ref(&id), cx);
+                            if owner.account_id == id {
+                                owner.refresh(cx);
+                            }
+                        });
+                        this.forget_usage();
+                        cx.notify();
+                    })),
+            ));
+            if let Some(stats) = stats {
+                let years = &stats.years;
+                let all: u64 = years.iter().map(|y| y.messages).sum();
+                let originals: u64 = years.iter().map(|y| y.originals).sum();
+                let bytes: u64 = years.iter().map(|y| y.bytes).sum();
+                let index: u64 = years.iter().map(|y| y.search_bytes).sum();
+                let waiting: u64 = years.iter().map(|y| y.pending_index).sum();
+                let date = |stamp: Option<i64>| {
+                    stamp
+                        .and_then(chrono::DateTime::from_timestamp_millis)
+                        .map(|d| {
+                            d.with_timezone(&chrono::Local)
+                                .format("%d.%m.%Y")
+                                .to_string()
+                        })
+                        .unwrap_or_else(|| "—".into())
+                };
+                let last = stats
+                    .last_success
+                    .and_then(chrono::DateTime::from_timestamp_millis)
+                    .map(|d| {
+                        d.with_timezone(&chrono::Local)
+                            .format("%d.%m.%Y %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "—".into());
+                let span = format!(
+                    "{} – {}",
+                    date(years.iter().filter_map(|y| y.first).min()),
+                    date(years.iter().filter_map(|y| y.latest).max())
+                );
+                let detail = t!(
+                    "settings-sync-archive",
+                    count = all.to_string(),
+                    period = span,
+                    originals = originals.to_string(),
+                    deferred = stats.deferred.to_string(),
+                    index = crate::storage::size(index),
+                    pending = waiting.to_string(),
+                    waiting = stats.waiting.to_string(),
+                    last = last
+                );
+                let title = t!(
+                    "settings-sync-total",
+                    size = crate::storage::size(mine.bytes.saturating_add(bytes))
+                );
+                let refresh = t!("settings-sync-refresh");
+                rows.push(row(
+                    t,
+                    &title,
+                    &detail,
+                    button(t, ButtonKind::Secondary, &refresh, None)
+                        .id("refresh-storage")
+                        .a11y_button(refresh.clone())
+                        .stop(self.stops.get("refresh-storage", cx), t)
+                        .on_click(cx.listener(|this, _, _, cx| this.read_usage(cx))),
+                ));
+            }
+            let id = account.to_owned();
+            let verify = t!("settings-sync-verify");
+            let hint = match self.archive_check.get(account) {
+                Some(None) => t!("settings-sync-checking"),
+                Some(Some(note)) => note.clone(),
+                None => t!("settings-sync-check-hint"),
+            };
+            rows.push(row(
+                t,
+                &setting!(
+                    Accounts,
+                    "verify-archive",
+                    "settings-sync-health",
+                    keywords = ["sync", "archive", "storage"],
+                    target_id = edit_account_target,
+                    available = has_account
+                )
+                .label(),
+                &hint,
+                button(t, ButtonKind::Secondary, &verify, None)
+                    .id("verify-archive")
+                    .a11y_button(verify.clone())
+                    .stop(self.stops.get("verify-archive", cx), t)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if matches!(this.archive_check.get(&id), Some(None)) {
+                            return;
+                        }
+                        let id = id.clone();
+                        let db = db.clone();
+                        this.archive_check.insert(id.clone(), None);
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            let result = cx
+                                .background_spawn(async move { db.verify_archive() })
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                let report = match result {
+                                    Ok(stats) => t!(
+                                        "settings-sync-ok",
+                                        years = stats.years.len().to_string(),
+                                        messages = stats
+                                            .years
+                                            .iter()
+                                            .map(|y| y.messages)
+                                            .sum::<u64>()
+                                            .to_string(),
+                                        pending = stats
+                                            .years
+                                            .iter()
+                                            .map(|y| y.messages.saturating_sub(y.originals))
+                                            .sum::<u64>()
+                                            .to_string()
+                                    ),
+                                    Err(_) => t!("settings-sync-error"),
+                                };
+                                this.archive_check.insert(id, Some(report));
+                                this.read_usage(cx);
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    })),
+            ));
+        }
         if let Some(db) = self.owner.read(cx).db_of(account) {
             for info in db.years() {
                 let (year, on) = (info.year, info.protected);
                 let id = account.to_owned();
                 let handle = db.clone();
-                let title = t!("settings-year-archive", year = year.to_string());
+                let mut title = t!("settings-year-archive", year = year.to_string()).to_string();
+                if let Some(y) = stats.and_then(|s| s.years.iter().find(|s| s.year == year)) {
+                    title.push_str(&format!(" · {}", crate::storage::size(y.bytes)));
+                }
                 rows.push(row(
                     t,
                     &title,
@@ -8998,7 +9215,7 @@ impl SettingsWindow {
                         pending = info.incomplete.to_string()
                     ),
                     switch(t, ("archive-year", year as usize), on)
-                        .a11y_button(title.clone())
+                        .a11y_button(SharedString::from(title.clone()))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let db = handle.clone();
                             let id = id.clone();
@@ -9789,6 +10006,100 @@ impl SettingsWindow {
     }
 
     /// Account, chips, the picked signature's name and actions, and its editor.
+    fn central_controls(
+        &mut self,
+        t: &Theme,
+        account: &str,
+        email: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        use super::central_signature::Status;
+        let n = self.owner.read(cx);
+        let saved = n.central.url(account, email).map(str::to_owned);
+        let status = n.central.status(account);
+        let title = setting!(
+            Composing,
+            "central-signature",
+            "settings-central-title",
+            keywords = ["signature", "imza", "https", "png", "jpeg"],
+            target_id = |_| "signatures".into(),
+            available = |n| !n.is_demo() && !n.signature_accounts().is_empty()
+        )
+        .label();
+        if self.central_for.as_deref() != Some(account) {
+            self.central_for = Some(account.into());
+            self.central_url.update(cx, |input, cx| {
+                input.set_label(t!("settings-central-title"));
+                input.set(saved.clone().unwrap_or_default(), usize::MAX, cx);
+            });
+        }
+        let hint = match status {
+            Some(Status::Invalid) => t!("settings-central-invalid"),
+            Some(Status::Failed) => t!("settings-central-failed"),
+            Some(Status::LocalError) => t!("settings-central-local"),
+            Some(Status::Fetching) => t!("settings-central-wait"),
+            _ if saved.is_some() => t!("settings-central-on"),
+            _ => t!("settings-central-off"),
+        };
+        let caption = if saved.is_some() {
+            t!("settings-central-refresh")
+        } else {
+            t!("settings-central-start")
+        };
+        let id = account.to_owned();
+        let mut actions = div().flex().items_center().gap(dp(6.));
+        if status != Some(Status::Fetching) {
+            actions = actions.child(
+                button(t, ButtonKind::Secondary, &caption, None)
+                    .id("central-signature")
+                    .a11y_button(caption.clone())
+                    .stop(self.stops.get("central-signature", cx), t)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let url = this.central_url.read(cx).text().to_string();
+                        this.sig_pick = None;
+                        this.owner
+                            .update(cx, |n, cx| n.request_central(id.clone(), url, true, cx));
+                    })),
+            );
+        }
+        if saved.is_some() || status == Some(Status::Fetching) {
+            let id = account.to_owned();
+            let stop = t!("settings-central-stop");
+            actions = actions.child(
+                button(t, ButtonKind::Secondary, &stop, None)
+                    .id("central-stop")
+                    .a11y_button(stop.clone())
+                    .stop(self.stops.get("central-stop", cx), t)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.owner.update(cx, |n, cx| n.stop_central(&id, cx));
+                        this.central_for = None;
+                        this.sig_pick = None;
+                    })),
+            );
+        }
+        let detail = format!("{} · {}", hint, t!("settings-central-info"));
+        vec![
+            row(t, &title, &detail, actions),
+            div()
+                .px(dp(16.))
+                .pb(dp(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(dp(40.))
+                        .px(dp(12.))
+                        .rounded(dp(8.))
+                        .bg(t.hover)
+                        .border_1()
+                        .border_color(t.border)
+                        .text_size(dp(14.))
+                        .child(div().w_full().child(self.central_url.clone())),
+                )
+                .into_any_element(),
+        ]
+    }
+
     fn signatures(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some((account, email)) = self.sig_account(cx) else {
             return vec![note_row(
@@ -10062,7 +10373,11 @@ impl SettingsWindow {
             .when(max - offset > 0.5, |d| d.child(edge(false)))
             .into_any_element();
 
-        let mut rows = vec![account_row, chips_row];
+        let mut rows = vec![account_row];
+        if !self.owner.read(cx).is_demo() {
+            rows.extend(self.central_controls(t, &account, &email, cx));
+        }
+        rows.push(chips_row);
         match &editing {
             None => {
                 let detail = if list.is_empty() {
@@ -10106,6 +10421,40 @@ impl SettingsWindow {
                     .into_any_element()
                 };
                 rows.push(row(t, &t!("settings-signature-none"), &detail, control));
+            }
+            Some(signature) if self.owner.read(cx).central.owns(&account, &signature.id) => {
+                if let Some(id) = crate::signature::pictures(&signature.html).first() {
+                    if self
+                        .central_image
+                        .as_ref()
+                        .is_none_or(|(last, _)| last != id)
+                    {
+                        let picture =
+                            maille_core::signature_pictures::load(id).map(|(_, bytes)| {
+                                let kind = if bytes.starts_with(&[0xff, 0xd8]) {
+                                    gpui::ImageFormat::Jpeg
+                                } else {
+                                    gpui::ImageFormat::Png
+                                };
+                                Arc::new(gpui::Image::from_bytes(kind, bytes))
+                            });
+                        self.central_image = Some((id.clone(), picture));
+                    }
+                    if let Some((_, Some(image))) = &self.central_image {
+                        rows.push(
+                            div()
+                                .px(dp(16.))
+                                .py(dp(8.))
+                                .child(
+                                    gpui::img(image.clone())
+                                        .object_fit(gpui::ObjectFit::Contain)
+                                        .w_full()
+                                        .h(dp(150.)),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                }
             }
             Some(signature) => {
                 rows.push(self.signature_header(t, cx));
@@ -10713,6 +11062,14 @@ impl SettingsWindow {
             return None;
         }
         let signature = self.sig_editing(cx)?;
+        if self
+            .owner
+            .read(cx)
+            .central
+            .owns(&signature.account, &signature.id)
+        {
+            return None;
+        }
         // Writing help's chat stands in its place.
         if self.sig_ai_open_for(&signature.id) {
             return None;

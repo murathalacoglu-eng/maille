@@ -1042,6 +1042,7 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
     };
     let mut waits = Waits::new(manner, pace);
     let mut archiving = false;
+    let mut retried_archive = false;
     let mut early_due = true;
     let mut migrating = archive;
     let mut cursor = String::new();
@@ -1188,6 +1189,22 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
             step => step,
         };
         let step = match step {
+            // IMAP UIDs may move while the initial listing is still underway.
+            // Reconcile a bounded set once, then use the normal download pipeline.
+            Ok(did)
+                if archive && did.step == Step::Done && !passed.is_empty() && !retried_archive =>
+            {
+                retried_archive = true;
+                let retry: Vec<_> = passed.keys().take(32).cloned().collect();
+                crate::quota::background_unless(&shared.hold, || {
+                    for id in retry {
+                        crate::quota::go_on()?;
+                        super::network::recheck(client, db, &id)?;
+                        passed.remove(&id);
+                    }
+                    Ok(Did::kept())
+                })
+            }
             Ok(did)
                 if did.step == Step::Done
                     && db.originals.load(std::sync::atomic::Ordering::SeqCst) =>
@@ -1269,8 +1286,18 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
                 control.progress.done = !archive
                     || (control.progress.originals_pending == 0
                         && control.progress.without_messages == 0);
+                if archive && control.progress.done && passed.is_empty() {
+                    drop(control);
+                    let _ = db.completed_archive();
+                    control = locked(&shared.control);
+                }
                 eprintln!(
-                    "maille: older mail all kept ({} threads, {} passed over)",
+                    "maille: older mail {} ({} threads, {} passed over)",
+                    if control.progress.done && passed.is_empty() {
+                        "all kept"
+                    } else {
+                        "incomplete"
+                    },
                     control.progress.threads,
                     passed.len()
                 );

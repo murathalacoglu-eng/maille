@@ -25,7 +25,13 @@ fn item(tree: &A11yTree, label: &str) -> A11yNode {
 #[test]
 fn the_sidebar_is_a_tree_of_its_sections_and_mailboxes() {
     let mut app = gpui::TestAppContext::single();
-    let (_one, _maille, cx) = launched_accessible(&mut app);
+    let (_one, maille, cx) = launched_accessible(&mut app);
+    // This exercise is for the nested, foldable mailbox tree.
+    maille.update(cx, |n, cx| {
+        n.sidebar_prefs.quick_folders = false;
+        cx.notify();
+    });
+    redraw(cx);
     let tree = A11yTree::of(cx);
     let sidebar = tree.expect("Navigation", &t!("settings-sidebar"));
     let rows = tree.expect("Tree", &t!("sidebar-tree-a11y"));
@@ -69,9 +75,37 @@ fn the_sidebar_is_a_tree_of_its_sections_and_mailboxes() {
 }
 
 #[test]
+fn quick_destinations_stay_at_the_top_when_the_mailbox_section_folds() {
+    let mut app = gpui::TestAppContext::single();
+    let (_one, maille, cx) = launched_accessible(&mut app);
+    maille.update(cx, |n, cx| {
+        n.sidebar_prefs.quick_folders = true;
+        n.toggle_fold("mailbox", cx);
+    });
+    past_the_fold(cx);
+    let tree = A11yTree::of(cx);
+    for name in [
+        t!("app-view-inbox"),
+        t!("app-view-sent"),
+        t!("app-view-drafts"),
+    ] {
+        assert_eq!(item(&tree, &name).level(), Some(1));
+    }
+    press(cx, &item(&tree, &t!("app-view-sent")));
+    redraw(cx);
+    assert_eq!(maille.read_with(cx, |n, _| n.mailbox), View::Sent);
+}
+
+#[test]
 fn a_folded_section_says_so_and_its_rows_go() {
     let mut app = gpui::TestAppContext::single();
     let (_one, maille, cx) = launched_accessible(&mut app);
+    // This exercise is for the nested, foldable mailbox tree.
+    maille.update(cx, |n, cx| {
+        n.sidebar_prefs.quick_folders = false;
+        cx.notify();
+    });
+    redraw(cx);
     maille.update(cx, |maille, cx| maille.toggle_fold("mailbox", cx));
     past_the_fold(cx);
     let tree = A11yTree::of(cx);
@@ -281,6 +315,12 @@ fn the_label_sheet_is_a_dialog_with_its_choices_named() {
 fn a_screen_reader_folds_a_section_and_opens_a_mailbox() {
     let mut app = gpui::TestAppContext::single();
     let (_one, maille, cx) = launched_accessible(&mut app);
+    // This exercise is for the nested, foldable mailbox tree.
+    maille.update(cx, |n, cx| {
+        n.sidebar_prefs.quick_folders = false;
+        cx.notify();
+    });
+    redraw(cx);
     let tree = A11yTree::of(cx);
     // No conversation to go back or forward to yet: both say so.
     assert!(tree.expect("Button", &t!("sidebar-back")).disabled());

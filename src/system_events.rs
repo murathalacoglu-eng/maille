@@ -246,6 +246,7 @@ impl Maille {
 
     /// Reads what macOS says, for as long as the app runs.
     pub(super) fn watch_system(&mut self, cx: &mut Context<Self>) {
+        self.schedule_central(cx);
         // Quitting is decided inside AppKit's own call, so it is kept current here; and the
         // badge follows every change, whichever window is shown or none.
         cx.observe_self(|this, cx| {

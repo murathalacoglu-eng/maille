@@ -20,6 +20,13 @@ fn schema() -> Schema {
 fn norm(s: &str) -> String {
     crate::contacts::fold(s).replace('ı', "i")
 }
+pub(super) fn available(folder: &Path) -> bool {
+    let dir = folder.join("search");
+    safe(&dir)
+        && safe(&dir.join("meta.json"))
+        && Index::open_in_dir(&dir)
+            .is_ok_and(|i| i.schema() == schema() && i.searchable_segment_metas().is_ok())
+}
 pub(super) fn update(folder: &Path) -> Result<()> {
     let dir = folder.join("search");
     directory(&dir)?;
@@ -31,7 +38,7 @@ pub(super) fn update(folder: &Path) -> Result<()> {
     let index = if let Some(i) = opened {
         i
     } else {
-        if dir.join("meta.json").exists() {
+        if fs::read_dir(&dir)?.next().is_some() {
             fs::rename(
                 &dir,
                 folder.join(format!("index-recovery-{}", mail::random_hex(6)?)),
@@ -73,6 +80,9 @@ pub(super) fn update(folder: &Path) -> Result<()> {
         }
     }
     writer.commit()?;
+    // This short-lived writer runs on the background projection thread.
+    // Dropping it early cancels compaction and leaves a segment per batch.
+    writer.wait_merging_threads()?;
     let tx = db.unchecked_transaction()?;
     for k in keys {
         tx.execute("DELETE FROM changed WHERE key=?1", [k])?;
@@ -166,4 +176,56 @@ pub(crate) fn hits(store: &MailStore, q: &Query, count: usize) -> Vec<String> {
     }
     hits.sort_unstable_by(|a, b| b.cmp(a));
     hits.into_iter().map(|(_, id)| id).collect()
+}
+
+// Run explicitly in release mode. Includes index opening and result hydration,
+// not IMAP, full MIME parsing, nor the UI's cross-account result merging.
+#[cfg(test)]
+#[test]
+#[ignore = "manual scale check with a million synthetic rows"]
+fn benchmark_year_search() -> Result<()> {
+    use std::time::Instant;
+    let root = std::env::temp_dir().join(format!("maille-scale-{}", mail::random_hex(12)?));
+    fs::create_dir(&root)?;
+    let folder = year_path(&root, 2026);
+    let db = init(&root, 2026, &owner("scale@example.org"))?;
+    let mut prev = 0;
+    for n in [100_000, 1_000_000] {
+        let start = Instant::now();
+        db.execute("WITH RECURSIVE gen(i) AS (VALUES(?1) UNION ALL SELECT i+1 FROM gen WHERE i<?2)
+            INSERT INTO messages(key,thread,stamp,subject,sender,recipients,body,files,extra)
+            SELECT printf('k%09d',i),printf('t%09d',i),1767225600000+i,'Sipariş '||i,'a@example.org','b@example.org',
+            CASE WHEN i%1000=0 THEN 'sevkiyat adet' ELSE 'onay bekliyor' END,'fatura.pdf','' FROM gen",
+            params![prev+1,n])?;
+        let inserted = start.elapsed();
+        for _ in 0..(n - prev) / 5000 {
+            update(&folder)?;
+        }
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM changed", [], |r| r.get::<_, i64>(0))?,
+            0
+        );
+        println!(
+            "rows={n} inserted={inserted:?} indexed={:?}",
+            start.elapsed() - inserted
+        );
+        for term in ["sevkiyat", "fatura"] {
+            let mut ms = Vec::new();
+            let words = vec![term.to_owned()];
+            for _ in 0..15 {
+                let start = Instant::now();
+                let hits = year_hits(&folder, &words, 20)?;
+                ms.push(start.elapsed());
+                assert_eq!(hits.len(), 20);
+                assert_eq!(hits[0].1, format!("t{n:09}"));
+                assert!(hits.windows(2).all(|w| w[0].0 > w[1].0));
+            }
+            ms.sort();
+            println!("rows={n} term={term} median={:?} max={:?}", ms[7], ms[14]);
+        }
+        prev = n;
+    }
+    drop(db);
+    fs::remove_dir_all(root)?;
+    Ok(())
 }

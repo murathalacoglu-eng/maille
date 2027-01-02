@@ -117,8 +117,10 @@ pub(super) struct Within {
 }
 
 /// The search words whose value the panel offers to finish: a place, or a person.
-const PLACE_KEYS: [&str; 2] = ["in", "label"];
-const PERSON_KEYS: [&str; 5] = ["from", "to", "cc", "bcc", "with"];
+const PLACE_KEYS: [&str; 4] = ["in", "label", "klasör", "klasor"];
+const PERSON_KEYS: [&str; 9] = [
+    "from", "to", "cc", "bcc", "with", "kimden", "kime", "bilgi", "gizli",
+];
 
 /// The search word being typed at the end of `typed`: where it starts, its key with any
 /// `-` and its colon (`-from:`), its key, and what follows so far. None after a space.
@@ -129,7 +131,7 @@ fn last_word(typed: &str) -> Option<(usize, String, String, String)> {
     let start = typed.rfind(char::is_whitespace).map_or(0, |k| k + 1);
     let word = &typed[start..];
     let (key, value) = word.split_once(':')?;
-    let lower = key.trim_start_matches('-').to_lowercase();
+    let lower = key.trim_start_matches('-').replace('İ', "i").to_lowercase();
     (PLACE_KEYS.contains(&lower.as_str()) || PERSON_KEYS.contains(&lower.as_str())).then(|| {
         (
             start,
@@ -3730,6 +3732,8 @@ mod tests {
             Some((0, "in:".into(), "in".into(), "Wor".into()))
         );
         assert_eq!(last_word("in:work "), None);
+        assert_eq!(last_word("ekli:evet KİME:Ay").unwrap().2, "kime");
+        assert_eq!(last_word("klasör:Pro").unwrap().3, "Pro");
         assert_eq!(last_word("subject:x"), None);
         assert_eq!(
             finished("a in:wo", 2, "in:\"Work/Big\""),
