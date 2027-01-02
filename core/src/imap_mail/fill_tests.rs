@@ -930,3 +930,134 @@ fn a_very_large_message_still_arrives() {
     assert_eq!(dove.bodies_asked().len(), 1);
     remove(&db);
 }
+
+#[test]
+fn desktop_archive_fetches_an_imap_attachment_once_and_reads_it_offline() {
+    let letter = letter_with_a_file(1, "m0", 10);
+    let original = letter.raw.clone();
+    let dove = Dove::start(Setup::default(), vec![("INBOX", vec![letter])]);
+    let db = store();
+    db.start_archive(false);
+    let client = crate::contacts::wrap(dove.client(), "ana@example.com");
+    client.keep_listed_in(&db);
+    let job = Backfill::start_eager(client.clone(), db.clone(), FAST);
+    assert!(ended(&job).done);
+    kept_with_its_file(&db);
+    let row = db.thread(&thread_id("<m0@x>")).unwrap().unwrap();
+    let file = &row.header.attachments[0];
+    assert_eq!(dove.bodies_asked().len(), 1);
+    drop(dove);
+    assert_eq!(
+        client
+            .download(&file.message_id, crate::mail::ORIGINAL)
+            .unwrap(),
+        original.as_bytes()
+    );
+    assert_eq!(
+        client
+            .download(&file.message_id, &file.attachment_id)
+            .unwrap(),
+        b"ABC".repeat(FILE_LINES * 19)
+    );
+    remove(&db);
+}
+
+#[test]
+fn desktop_limit_defers_the_file_until_requested_and_requeues_when_raised() {
+    let letter = letter_with_a_file(1, "m0", 10);
+    let dove = Dove::start(Setup::default(), vec![("INBOX", vec![letter])]);
+    let db = store();
+    db.set_attachment_limit(200 * 1024);
+    db.start_archive(false);
+    let client = crate::contacts::wrap(dove.client(), "ana@example.com");
+    client.keep_listed_in(&db);
+    let job = Backfill::start_eager(client.clone(), db.clone(), FAST);
+    assert!(ended(&job).done);
+    kept_with_its_file(&db);
+    let row = db.thread(&thread_id("<m0@x>")).unwrap().unwrap();
+    let file = &row.header.attachments[0];
+    assert_eq!(dove.bodies_asked(), []);
+    assert!(
+        !dove
+            .log()
+            .iter()
+            .any(|a| a.command.contains("BODY.PEEK[2]"))
+    );
+    assert!(db.original(&file.message_id).is_none());
+    assert_eq!(
+        client
+            .download(&file.message_id, &file.attachment_id)
+            .unwrap(),
+        b"ABC".repeat(FILE_LINES * 19)
+    );
+    assert_eq!(dove.bodies_asked(), []);
+    assert!(
+        dove.log()
+            .iter()
+            .any(|a| a.command.contains("BODY.PEEK[2]"))
+    );
+    let sent = dove.log().len();
+    assert_eq!(
+        client
+            .download(&file.message_id, &file.attachment_id)
+            .unwrap(),
+        b"ABC".repeat(FILE_LINES * 19)
+    );
+    assert_eq!(dove.log().len(), sent);
+    db.set_attachment_limit(2 * 1024 * 1024);
+    let again = Backfill::start_eager(client.clone(), db.clone(), FAST);
+    assert!(ended(&again).done);
+    assert!(db.original(&file.message_id).is_some());
+    remove(&db);
+}
+
+#[test]
+fn desktop_downloads_only_the_requested_imap_part_when_automatic_downloads_are_off() {
+    let mut letter = letter_with_a_file(1, "m0", 10);
+    let end = "--cut-here--\r\n";
+    let other = "--cut-here\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"other.pdf\"\r\n\r\nREVG\r\n";
+    letter.raw = letter.raw.replace(end, &format!("{other}{end}"));
+    let dove = Dove::start(Setup::default(), vec![("INBOX", vec![letter])]);
+    let db = store();
+    db.set_attachment_limit(0);
+    db.start_archive(false);
+    let client = crate::contacts::wrap(dove.client(), "ana@example.com");
+    client.keep_listed_in(&db);
+    let job = Backfill::start_eager(client.clone(), db.clone(), FAST);
+    assert!(ended(&job).done);
+    let row = db.thread(&thread_id("<m0@x>")).unwrap().unwrap();
+    assert_eq!(row.header.attachments.len(), 2);
+    let file = &row.header.attachments[1];
+    assert!(
+        !dove
+            .log()
+            .iter()
+            .any(|a| a.command.contains("BODY.PEEK[3]"))
+    );
+    assert_eq!(
+        client
+            .download(&file.message_id, &file.attachment_id)
+            .unwrap(),
+        b"DEF"
+    );
+    assert_eq!(dove.bodies_asked(), []);
+    assert!(
+        dove.log()
+            .iter()
+            .any(|a| a.command.contains("BODY.PEEK[3]"))
+    );
+    assert!(
+        !dove
+            .log()
+            .iter()
+            .any(|a| a.command.contains("BODY.PEEK[2]"))
+    );
+    drop(dove);
+    assert_eq!(
+        client
+            .download(&file.message_id, &file.attachment_id)
+            .unwrap(),
+        b"DEF"
+    );
+    remove(&db);
+}

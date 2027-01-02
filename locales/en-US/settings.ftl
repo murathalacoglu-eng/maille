@@ -169,6 +169,10 @@ settings-check-every = Check for new mail
 # The choices of how often to check: "10 s", "1 min".
 settings-seconds = { $n } s
 settings-minutes = { $n } min
+settings-attachment-limit = Download attachments automatically
+settings-attachment-limit-detail = The limit applies to each file. Download larger files from the message when needed.
+settings-attachment-manual = Off
+settings-attachment-all = All
 settings-save-to = Save attachments to
 settings-save-downloads = Downloads
 # The choice that picks a folder (before one is picked).
@@ -827,8 +831,7 @@ settings-account-shared-remove = Remove shared mailbox
 settings-account-folder = Open account folder
 settings-account-folder-missing = The local folder for this account is unavailable. Try again after the first sync.
 settings-account-folder-ok = OK
-settings-account-eml = Keep original messages as .eml files
-settings-account-eml-detail = Downloads readable copies with attachments for the selected period. Uses extra disk space and data. Turn off to stop downloading. Clear kept mail to remove copies.
+settings-account-horizon-detail = Messages stay on this device for the selected period. Change the automatic attachment download limit in General.
 settings-account-storage = Storage
 settings-account-storage-here = On this { -device }
 # { $messages } is settings-messages; { $date } a month and year, such as "January 2025".

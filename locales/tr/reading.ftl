@@ -79,13 +79,14 @@ reading-save-ask = Kaydet…
 # { $folder } is a folder's name, such as Downloads.
 reading-saved-to = { $folder } klasörüne kaydedildi
 reading-save-to = { $folder } klasörüne kaydet
-reading-save-all = Tümünü kaydet
-reading-save-picked = { $n } dosyayı kaydet
+reading-download-one = Eki indir
+reading-save-all = Tüm ekleri indir
+reading-save-picked = Seçili { $n } eki indir
 reading-files-dragged = { $n ->
     [one] 1 dosya
    *[other] { $n } dosya
 }
-reading-save-all-to = Tümünü { $folder } klasörüne kaydet
+reading-save-all-to = Tüm ekleri { $folder } klasörüne indir
 reading-drag-not-ready = { $name } hâlâ indiriliyor. Birazdan yeniden sürükleyin.
 # An attachment's kind when its name has no extension.
 reading-attachment-kind-file = DOSYA

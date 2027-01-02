@@ -33,7 +33,13 @@ fn fill_start(kind: FillKind) -> (StartFill, Pace) {
     match kind {
         FillKind::Imap => (Backfill::start_eager, Pace::DEFAULT),
         FillKind::Jmap | FillKind::Microsoft => (Backfill::start_adaptive, Pace::DEFAULT),
-        FillKind::Gmail => (Backfill::start, Pace::DEFAULT),
+        FillKind::Gmail => (
+            Backfill::start,
+            Pace {
+                pause: Duration::from_millis(80),
+                ..Pace::DEFAULT
+            },
+        ),
         FillKind::GmailImap => (Backfill::start, GMAIL_IMAP_PACE),
     }
 }
@@ -42,7 +48,7 @@ fn fill_start(kind: FillKind) -> (StartFill, Pace) {
 type StartFill = fn(Arc<mail::Client>, Arc<MailStore>, Pace) -> Backfill;
 
 /// A page of the store's rows asked for at once while scrolling.
-const KEPT_PAGE: usize = 50;
+const KEPT_PAGE: usize = 256;
 
 /// How often the sidebar and Settings are redrawn while a fill is under way.
 const FILL_TICK: Duration = Duration::from_secs(2);
@@ -251,7 +257,7 @@ pub(super) fn rows_down_to(
     count: usize,
     messages: bool,
 ) -> anyhow::Result<mailstore::Page> {
-    let first = count.min(MOST_AT_ONCE);
+    let first = count.min(listing::PAGE);
     let mut page = page_of(client, db, view, label_id, None, first, messages)?;
     let messages = messages && client.lists_messages();
     while page.more && page.rows.len() < count {
@@ -368,6 +374,15 @@ pub(super) fn fill_hint(progress: &mailstore::Progress) -> Option<String> {
             .to_string(),
         );
     }
+    if progress.originals_pending > 0 {
+        return Some(
+            t!(
+                "app-kept-originals",
+                count = crate::i18n::number(progress.originals_pending)
+            )
+            .to_string(),
+        );
+    }
     if progress.running && progress.threads > 0 {
         return Some(
             t!(
@@ -385,7 +400,7 @@ pub(super) fn fill_hint(progress: &mailstore::Progress) -> Option<String> {
 /// with their messages. `None` while rows are still coming (the conversations', or the
 /// messages' one by one: no total yet), and once it is done or stopped.
 pub(super) fn fill_fraction(progress: &mailstore::Progress) -> Option<f32> {
-    let total = progress.with_messages + progress.without_messages;
+    let total = progress.with_messages + progress.without_messages + progress.originals_pending;
     (progress.running && !progress.done && listed(progress) && total > 0)
         .then(|| progress.with_messages as f32 / total as f32)
 }
@@ -419,6 +434,7 @@ fn paused_note_at(
         Stalled::SlowDown => t!("app-kept-paused-slow-down"),
         Stalled::NoAnswer => t!("app-kept-paused-no-answer"),
         Stalled::DailyLimit => t!("app-kept-paused-daily-limit"),
+        Stalled::LowDisk => t!("app-kept-paused-low-disk"),
     };
     // Once that time has come it is trying again: only why.
     Some(match at.filter(|at| *at > now) {
@@ -487,7 +503,10 @@ fn downloading_of(fills: &[(String, mailstore::Progress)]) -> Option<Downloading
     };
     let fraction = going.iter().all(|(_, p)| listed(p)).then(|| {
         let with: u64 = going.iter().map(|(_, p)| p.with_messages).sum();
-        let without: u64 = going.iter().map(|(_, p)| p.without_messages).sum();
+        let without: u64 = going
+            .iter()
+            .map(|(_, p)| p.without_messages + p.originals_pending)
+            .sum();
         with as f32 / (with + without).max(1) as f32
     });
     Some(Downloading {
@@ -711,7 +730,8 @@ impl Maille {
         if let Some(client) = self.client_for(Some(&account)) {
             client.keep_listed_in(&db);
         }
-        db.enable_originals(self.settings.eml_accounts.contains(&account));
+        db.set_attachment_limit(self.settings.attachment_limit_bytes());
+        db.start_archive(!self.settings.conversations);
         self.dbs.insert(account, db);
         self.tend_fills(cx);
     }
@@ -1340,7 +1360,7 @@ impl Maille {
                     .values()
                     .map(|fill| fill.progress())
                     .filter(|p| p.running && listed(p))
-                    .map(|p| p.without_messages)
+                    .map(|p| p.without_messages + p.originals_pending)
                     .sum();
                 let hint = if left > 0 {
                     t!(
@@ -1644,7 +1664,7 @@ impl Maille {
                     &mut page.rows,
                     true,
                 );
-                let refills = refills(&page, messages);
+                let refills = changed > 0 || page.fetched;
                 let rows: Vec<Mail> = page
                     .rows
                     .into_iter()
@@ -2542,7 +2562,12 @@ mod tests {
             let (starts, pace) = fill_start(kind);
             assert!(same(starts, start), "{kind:?}");
             assert_eq!(pace.daily_bytes, budget, "{kind:?}");
-            assert_eq!(pace.pause, Duration::from_secs(1), "{kind:?}");
+            let delay = if matches!(kind, FillKind::Gmail) {
+                80
+            } else {
+                1000
+            };
+            assert_eq!(pace.pause, Duration::from_millis(delay), "{kind:?}");
         }
     }
 

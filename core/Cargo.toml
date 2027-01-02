@@ -103,7 +103,7 @@ webpki-root-certs = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The system's own DNS (`DnsQuery_W`, `dns::system`): Windows has no `/etc/resolv.conf`.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_Storage_FileSystem"] }
 schannel = "0.1.31"
 # Credential Manager, with keyring 3's target names (`{user}.{service}`).
 windows-native-keyring-store = { version = "1.1", default-features = false }

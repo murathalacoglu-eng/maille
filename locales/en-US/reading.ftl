@@ -84,7 +84,8 @@ reading-save-ask = Save…
 # { $folder } is a folder's name, such as Downloads.
 reading-saved-to = Saved to { $folder }
 reading-save-to = Save to { $folder }
-reading-save-all = Save all
+reading-download-one = Download attachment
+reading-save-all = Download all attachments
 # In Save all's place while some of a message's attachments are picked; { $n } is how many.
 reading-save-picked = Save { $n }
 # On the card under the pointer while several attachments are dragged.

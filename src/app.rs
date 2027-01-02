@@ -6974,8 +6974,8 @@ impl Maille {
         self.tend_groups(cx);
         // After what tends the mail: from here on it is only drawn.
         self.keep_groups_for_frame(cx);
-        // Infinite list: the next page starts loading a few screens before the end of the
-        // list (or straight away when the list does not fill the pane yet), and one page is
+        // Preload the first screens of stored folders before any scroll. Beyond that,
+        // the next page starts loading a few screens before the end. One page is
         // kept ahead: a page that lands within that reach asks for the next one. A check
         // running meanwhile does not hold it up (`load_more` drops a page it outdated).
         // Not under a folded Everything else (`in_sections`): its rows are not shown. Nor under
@@ -6988,6 +6988,7 @@ impl Maille {
             && (seeking
                 || !self.list_laid_out()
                 || self.near_list_end()
+                || self.preload_mailbox()
                 || self.next_page_coming()
                 || self.selecting_all.is_some())
         {
@@ -7000,6 +7001,7 @@ impl Maille {
                     let selecting = this.keep_selecting_all(cx);
                     if selecting
                         || this.near_list_end()
+                        || this.preload_mailbox()
                         || this.next_page_coming()
                         || this.seeking_unread()
                     {

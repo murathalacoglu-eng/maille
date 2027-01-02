@@ -1132,7 +1132,14 @@ impl<P: Provider> Provider for Learning<P> {
         Ok(messages)
     }
     fn threads(&self, ids: &[String]) -> Vec<Result<Vec<Message>>> {
-        let threads = self.inner.threads(ids);
+        self.archive_threads(ids, None)
+    }
+    fn archive_threads(
+        &self,
+        ids: &[String],
+        raw: Option<&mut mail::Originals>,
+    ) -> Vec<Result<Vec<Message>>> {
+        let threads = self.inner.archive_threads(ids, raw);
         for messages in threads.iter().flatten() {
             self.contacts.learn(&thread_mets(messages));
         }
@@ -1144,12 +1151,34 @@ impl<P: Provider> Provider for Learning<P> {
     fn downloaded(&self) -> u64 {
         self.inner.downloaded()
     }
+    fn archived_part(&self, raw: &[u8], id: &str) -> Option<Vec<u8>> {
+        self.inner.archived_part(raw, id)
+    }
     fn download(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
-        if attachment_id == mail::ORIGINAL {
-            let db = self.contacts.state.lock().unwrap().db.upgrade();
-            if let Some(bytes) = db.and_then(|db| db.original(message_id)) {
+        let db = self.contacts.state.lock().unwrap().db.upgrade();
+        if let Some(db) = &db
+            && let Some(bytes) = db.original(message_id)
+        {
+            if attachment_id == mail::ORIGINAL {
                 return Ok(bytes);
             }
+            if let Some(part) = self
+                .archived_part(&bytes, attachment_id)
+                .or_else(|| db.archived_attachment(message_id, attachment_id, &bytes))
+            {
+                return Ok(part);
+            }
+        }
+        if attachment_id != mail::ORIGINAL
+            && let Some(db) = db
+        {
+            if let Some(bytes) = db.downloaded_part(message_id, attachment_id) {
+                return Ok(bytes);
+            }
+            let bytes = self.inner.download(message_id, attachment_id)?;
+            // A cache failure must not prevent a user saving their file.
+            let _ = db.remember_part(message_id, attachment_id, &bytes);
+            return Ok(bytes);
         }
         self.inner.download(message_id, attachment_id)
     }

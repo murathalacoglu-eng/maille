@@ -6087,8 +6087,12 @@ impl Maille {
         let all = (self.thread_key(m), base);
         // The file chosen in Files shows, however many are above it.
         let target = attachments.iter().any(|att| self.file_target(att));
-        // Save all, after them all, with two or more.
-        let save_all = (attachments.len() > 1).then(|| save_all_width(cx));
+        // Keep the download action visible even for a single deferred file.
+        let save_all = Some(if attachments.len() == 1 {
+            more_width(&t!("reading-download-one"), cx) + SAVE_ALL_ICON + 6.
+        } else {
+            save_all_width(cx)
+        });
         let shown = if above && !target && !self.all_files.contains(&all) {
             let cards: Vec<f32> = attachments
                 .iter()
@@ -10540,6 +10544,34 @@ mod window_tests {
 
     fn named(name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
         (name.to_string(), bytes.to_vec())
+    }
+
+    #[test]
+    fn manual_download_one_and_all_work_when_background_downloads_are_off() {
+        let mut app = gpui::TestAppContext::single();
+        let (_one, maille, cx) = signed_in(&mut app, one_thread());
+        let dir = saving_in(&maille, cx, false);
+        let mut large = menu();
+        large.name = "second.pdf".into();
+        large.attachment_id = "a2".into();
+        large.size = 12 * 1024 * 1024;
+        maille.update(cx, |n, cx| {
+            n.settings.attachment_limit_mb = 0;
+            n.download_ahead(vec![(menu(), None), (large.clone(), None)], cx);
+            assert!(n.drag_downloads.is_empty());
+            n.save_message_files(&[large.clone()], None, None, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(files_in(&dir), [named("second.pdf", b"file")]);
+        std::fs::remove_file(dir.join("second.pdf")).unwrap();
+        maille.update(cx, |n, cx| {
+            n.save_message_files(&[menu(), large], None, None, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            files_in(&dir),
+            [named("menu.txt", b"file"), named("second.pdf", b"file")]
+        );
     }
 
     #[test]

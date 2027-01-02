@@ -67,14 +67,7 @@ pub fn message(
     let cc = people_of(parsed.all_cc());
     let bcc = people_of(parsed.bcc());
     let blocks = body_blocks(&parsed);
-    let mut html = html_of(&parsed);
-    // Images embedded in the message itself are inlined as data URLs, so the original
-    // view can show them without any network access.
-    if let Some(html) = html.as_mut()
-        && html.contains("cid:")
-    {
-        inline_images(html, &parsed);
-    }
+    let html = rendered_html(&parsed);
     let results = crate::mail::provider_results(&authentication_results(&parsed), receiver);
     let authenticity = crate::mail::authenticity(&results, &from.address, receiver);
     let unsubscribe = header_raw(&parsed, "List-Unsubscribe").and_then(unsubscribe_link);
@@ -159,6 +152,21 @@ pub fn attachment(raw: &[u8], attachment_id: &str, keys: &smime::Keys) -> Option
     let parsed = parse(&opened.raw)?;
     let part = own_parts(&parsed).nth(index)?;
     is_attachment(&parsed, &part).then(|| part.decoded().into_owned())
+}
+
+/// An opaque provider ID can only be mapped if the stored metadata
+/// identifies exactly one MIME part. Duplicate names/sizes fall back to the server.
+pub(crate) fn exact_attachment(raw: &[u8], name: &str, mime: &str, size: u64) -> Option<Vec<u8>> {
+    let parsed = parse(raw)?;
+    let parts = attachments(&parsed, "");
+    let mut matches = parts
+        .iter()
+        .filter(|p| p.name == name && p.mime.eq_ignore_ascii_case(mime) && p.size == size);
+    let index = matches.next()?.attachment_id.parse().ok()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(own_parts(&parsed).nth(index)?.decoded().into_owned())
 }
 
 /// Index only bounded, directly decodable text. Never open embedded objects,
@@ -887,6 +895,20 @@ fn address_text<'a>(lists: impl IntoIterator<Item = AddressList<'a>>) -> String 
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Only a pure MIME parse. Never learn keys or make network requests from
+/// SQLite's rendering function. Protected mail keeps its normal cache.
+pub(crate) fn archive_html(raw: &[u8]) -> Option<String> {
+    rendered_html(&parse(raw)?)
+}
+
+fn rendered_html(parsed: &Parsed) -> Option<String> {
+    let mut html = html_of(parsed)?;
+    if html.contains("cid:") {
+        inline_images(&mut html, parsed);
+    }
+    Some(html)
 }
 
 /// The first HTML body, unless it is too large for the web view.

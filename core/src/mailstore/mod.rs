@@ -224,6 +224,8 @@ pub struct MailStore {
     words: Arc<near::KeptWords>,
     closed: AtomicBool,
     originals: AtomicBool,
+    attachment_limit: std::sync::atomic::AtomicU64,
+    archive_messages: AtomicBool,
     missing: parts::Missing,
     /// The account's record store, where the apps keep its labels (`listing::META`):
     /// whether a label is a shared mailbox's folder. `None` for a database of its own.
@@ -283,7 +285,27 @@ impl MailStore {
         let mut connection = match connect(path, &key, true) {
             Ok(connection) => connection,
             Err(error) if unreadable(&error) => {
-                remove_files(path);
+                // An unreadable index must never delete independent EML files.
+                if path.with_file_name("originals").is_dir() {
+                    let recovery =
+                        path.with_file_name(format!("recovery-{}", mail::random_hex(8)?));
+                    std::fs::create_dir(&recovery)?;
+                    restrict(&recovery, 0o700);
+                    for old in files_of(path)
+                        .into_iter()
+                        .rev()
+                        .chain([parts::root(path), path.with_file_name("originals")])
+                    {
+                        if old.exists() {
+                            std::fs::rename(
+                                &old,
+                                recovery.join(old.file_name().context("invalid mail file")?),
+                            )?;
+                        }
+                    }
+                } else {
+                    remove_files(path);
+                }
                 connect(path, &key, true)?
             }
             Err(error) => return Err(error),
@@ -291,7 +313,7 @@ impl MailStore {
         let missing = parts::Missing::default();
         let repair = missing.clone();
         let can_migrate = records.is_some();
-        parts::register(&connection, records.as_ref(), true, missing.clone())?;
+        parts::register(&connection, records.as_ref(), path, true, missing.clone())?;
         migrate(&mut connection)?;
         parts::install(&connection)?;
         originals::install(&connection)?;
@@ -405,6 +427,8 @@ impl MailStore {
             words,
             closed: AtomicBool::new(false),
             originals: AtomicBool::new(false),
+            attachment_limit: std::sync::atomic::AtomicU64::new(2 * 1024 * 1024),
+            archive_messages: AtomicBool::new(false),
             missing,
             records,
         })
@@ -541,7 +565,13 @@ impl MailStore {
             Some(connection) => connection,
             None => {
                 let db = connect(&self.path, &self.key, false)?;
-                parts::register(&db, self.records.as_ref(), false, self.missing.clone())?;
+                parts::register(
+                    &db,
+                    self.records.as_ref(),
+                    &self.path,
+                    false,
+                    self.missing.clone(),
+                )?;
                 db
             }
         };
@@ -3520,11 +3550,13 @@ fn put_content(tx: &Transaction, id: &str, content: &Content, html: Option<&str>
         &data,
         html,
         &Words::of(content, html),
+        None,
     )?;
     Ok(true)
 }
 
 /// Keeps a thread's messages beside its row: `data` is `content` as it is kept.
+#[allow(clippy::too_many_arguments)]
 fn put_data(
     tx: &Transaction,
     id: &str,
@@ -3533,13 +3565,14 @@ fn put_data(
     data: &[u8],
     html: Option<&str>,
     words: &Words,
+    html_source: Option<&[u8]>,
 ) -> Result<()> {
     let rowid = target.rowid;
     let bytes = data.len() + html.map_or(0, str::len);
     tx.prepare_cached(
         "INSERT INTO contents (thread, snippet, message_count, data, html, bytes, opened_ms)
          VALUES (?1, ?2, ?3, CASE WHEN length(?4)>=65536 THEN mail_pack(?4) ELSE ?4 END,
-           CASE WHEN octet_length(?5)>=65536 THEN mail_pack(?5) ELSE ?5 END, ?6, ?7)
+           CASE WHEN ?8 IS NOT NULL THEN ?8 WHEN octet_length(?5)>=65536 THEN mail_pack(?5) ELSE ?5 END, ?6, ?7)
          ON CONFLICT (thread) DO UPDATE SET snippet = excluded.snippet,
            message_count = excluded.message_count, data = excluded.data, html = excluded.html,
            bytes = excluded.bytes, opened_ms = excluded.opened_ms",
@@ -3551,7 +3584,8 @@ fn put_data(
         data,
         html,
         bytes as i64,
-        now_ms()
+        now_ms(),
+        html_source
     ])?;
     answers::forget(tx, rowid)?;
     answers::index_recipients(tx, rowid, content)?;

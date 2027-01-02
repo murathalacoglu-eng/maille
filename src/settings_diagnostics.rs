@@ -712,6 +712,7 @@ fn stalled_words(stalled: maille_core::mailstore::Stalled) -> SharedString {
         Stalled::SlowDown => t!("app-kept-paused-slow-down"),
         Stalled::NoAnswer => t!("app-kept-paused-no-answer"),
         Stalled::DailyLimit => t!("app-kept-paused-daily-limit"),
+        Stalled::LowDisk => t!("app-kept-paused-low-disk"),
     }
 }
 

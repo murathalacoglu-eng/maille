@@ -113,7 +113,7 @@ pub fn messages_page(
 /// once a list of messages is kept: every other list of them then opens from the store
 /// (`adopt`). Only where listing messages costs no request each
 /// (`Provider::lists_messages_cheaply`). Blocking (disk).
-fn keep_messages_all_mail(db: &MailStore) -> Result<()> {
+pub(super) fn keep_messages_all_mail(db: &MailStore) -> Result<()> {
     let name = all_mail_of(true);
     let read = name.clone();
     if db.read(move |db| Ok(mailbox(db, &read)?.is_some()))? {
@@ -178,7 +178,10 @@ fn page_at(
     loop {
         crate::quota::go_on()?;
         let stored = db.page_of(view, label_id, cursor, count, messages)?;
-        if !stored.at_edge || stored.end || pages >= MOST_PAGES {
+        // A large local prefetch should deliver available rows immediately,
+        // never wait for several server pages just to fill its buffer.
+        let buffered = cursor.is_some() && count > FETCH && !stored.rows.is_empty();
+        if buffered || !stored.at_edge || stored.end || pages >= MOST_PAGES {
             return Ok(Page {
                 more: !stored.end,
                 rows: stored.rows,

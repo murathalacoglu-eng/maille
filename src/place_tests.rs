@@ -633,3 +633,24 @@ fn mail_read_under_unread_is_gone_once_another_mailbox_was_shown() {
 fn mail_read_under_unread_is_gone_once_its_mailbox_is_picked_again() {
     assert_eq!(back_under_unread(|_, _| {}), ["c"]);
 }
+
+#[test]
+fn maille_warms_the_inbox_without_a_scroll_event() {
+    let fake = inbox_of("me@example.com", "t", 137);
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    downloaded(&maille, cx);
+    for _ in 0..12 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        if rows(&maille, cx).len() == 137 {
+            break;
+        }
+    }
+    assert_eq!(rows(&maille, cx), named("t", 137));
+    assert_eq!(
+        maille.read_with(cx, |n, _| from_screen(n.list_scroll.offset().y)),
+        0.
+    );
+}

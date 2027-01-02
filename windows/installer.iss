@@ -78,6 +78,9 @@ Name: "{autoprograms}\Maille"; Filename: "{app}\maille.exe"; AppUserModelID: "io
 Name: "{autodesktop}\Maille"; Filename: "{app}\maille.exe"; AppUserModelID: "io.github.murathalacoglu_eng.maille"; Tasks: desktopicon
 
 [Registry]
+; Default once per Windows user. A later opt-out in Maille survives upgrades.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Maille"; ValueData: """{app}\maille.exe"" --background"; Flags: createvalueifdoesntexist; Check: FirstLoginDefault
+Root: HKCU; Subkey: "Software\Maille"; ValueType: dword; ValueName: "LoginDefaultApplied"; ValueData: "1"; Flags: uninsdeletevalue uninsdeletekeyifempty
 ; Maille writes these itself at start (its toasts' name and icon, and the maille: link a
 ; toast opens); listed here so uninstalling takes them away.
 Root: HKCU; Subkey: "Software\Classes\maille"; Flags: uninsdeletekey
@@ -119,6 +122,11 @@ Filename: "{app}\maille.exe"; Flags: nowait; Check: RelaunchAsked
 // up where its installer records it, for the machine and for this user.
 const
   WebView2Key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function FirstLoginDefault: Boolean;
+begin
+  Result := not RegValueExists(HKCU, 'Software\Maille', 'LoginDefaultApplied');
+end;
 
 function HasWebView2(Root: Integer; Key: String): Boolean;
 var

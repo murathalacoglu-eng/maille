@@ -309,3 +309,5 @@ app-cooldown-body = { $account } posta hizmetinin sınırına ulaştı. Maille {
 # The list of conversations beside the sidebar.
 app-list-a11y = Görüşmeler
 app-file-window-failed = Dosya penceresi açılamadı: { $error }
+app-kept-originals = İndirilecek özgün ileti içeren konuşma sayısı { $count }
+app-kept-paused-low-disk = Diskte boş alan azaldı. İndirme için 2 GB’tan fazla boş alan gerekiyor.

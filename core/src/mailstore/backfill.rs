@@ -198,6 +198,8 @@ pub struct Progress {
     /// Threads kept with their messages, and without them yet.
     pub with_messages: u64,
     pub without_messages: u64,
+    /// Conversations whose original files still need a local copy.
+    pub originals_pending: u64,
     /// Both: every thread back to the window is kept with its messages.
     pub done: bool,
     /// A job is running (`Backfill`), and paused.
@@ -222,6 +224,7 @@ pub enum Stalled {
     NoAnswer,
     /// The day's download budget is used (`Pace::daily_bytes`).
     DailyLimit,
+    LowDisk,
 }
 
 impl Stalled {
@@ -255,6 +258,7 @@ impl Stalled {
             Stalled::SlowDown => "the server asked to slow down",
             Stalled::NoAnswer => "the server did not answer",
             Stalled::DailyLimit => "the day's download budget is used",
+            Stalled::LowDisk => "low disk space",
         }
     }
 }
@@ -494,7 +498,8 @@ fn keep_messages(client: &mail::Client, db: &MailStore, passed: &mut Passed) -> 
     crate::quota::go_on()?;
     // As listed now: each kept only if still so once its messages are here.
     let before = db.threads(&wanted)?;
-    let kept = keep_fetched(db, &wanted, before, client.threads(&wanted))?;
+    let (messages, raw) = db.archive_batch(client, &wanted);
+    let kept = keep_fetched(db, &wanted, before, messages, raw)?;
     let all_passed = kept.passed.len() == wanted.len();
     passed.extend(kept.passed);
     // The last ones there were: done now, not after another wait.
@@ -537,6 +542,7 @@ pub(super) fn keep_fetched(
     ids: &[String],
     before: Vec<Option<Row>>,
     fetched: Vec<Result<Vec<mail::Message>>>,
+    mut raw: mail::Originals,
 ) -> Result<Kept> {
     let mut kept = Kept {
         count: 0,
@@ -585,7 +591,8 @@ pub(super) fn keep_fetched(
             continue;
         };
         row.fill(messages);
-        let messages = Read::of(id, &before, row)?;
+        let mut messages = Read::of(id, &before, row)?;
+        messages.prepare_originals(db, &mut raw)?;
         size += messages.size();
         read.push(messages);
         if size >= KEPT_AT_ONCE {
@@ -623,6 +630,7 @@ pub(super) fn waits(error: &anyhow::Error) -> bool {
 /// How far the fill is, from the store (also when no job runs). Blocking (disk).
 pub fn progress(db: &MailStore) -> Result<Progress> {
     let now = db.fill_counted()?;
+    let originals_pending = db.pending_originals()?;
     Ok(Progress {
         threads: now.threads,
         oldest_ms: now.listed.oldest_ms,
@@ -631,7 +639,8 @@ pub fn progress(db: &MailStore) -> Result<Progress> {
         messages: now.messages,
         with_messages: now.with_messages,
         without_messages: now.without_messages,
-        done: now.done(),
+        originals_pending,
+        done: now.done() && originals_pending == 0,
         ..Default::default()
     })
 }
@@ -931,7 +940,91 @@ impl Teller<'_> {
     }
 }
 
+/// All Mail supplies ordinary labels. Other folders need independent
+/// server cursors (including shared mailboxes and the bins). Schedule them
+/// before the bodies, one server page per quota/pause check. All cursors
+/// are persisted by extend, so relaunching does not restart the transfer.
+#[derive(Default)]
+struct FolderPass {
+    pending: Option<std::collections::VecDeque<(View, Option<String>, bool)>>,
+    finished: bool,
+}
+
+impl FolderPass {
+    fn advance(&mut self, client: &mail::Client, db: &MailStore) -> Result<Did> {
+        if self.pending.is_none() {
+            let individual = db.archive_messages.load(Ordering::SeqCst) && client.lists_messages();
+            if individual {
+                super::network::keep_messages_all_mail(db)?;
+            }
+            let labels = match db
+                .records
+                .as_ref()
+                .and_then(|store| store.load::<crate::listing::Meta>(crate::listing::META))
+            {
+                Some(meta) => meta.labels,
+                None => match client.labels() {
+                    Ok(labels) => labels,
+                    Err(err) if waits(&err) => return Err(err),
+                    Err(_) => Vec::new(),
+                },
+            };
+            let mut work = std::collections::VecDeque::new();
+            for messages in [false, true].into_iter().filter(|m| !*m || individual) {
+                for view in [View::Sent, View::Drafts, View::Spam, View::Trash] {
+                    work.push_back((view, None, messages));
+                }
+                for (n, label) in labels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.shared.is_some())
+                {
+                    work.push_back((View::Label(n), Some(label.id.clone()), messages));
+                }
+            }
+            self.pending = Some(work);
+            return Ok(Did::kept());
+        }
+        let work = self.pending.as_mut().unwrap();
+        while let Some((view, label, messages)) = work.front().cloned() {
+            crate::quota::go_on()?;
+            let Some(name) = super::stored_name_of(view, label.as_deref(), messages) else {
+                work.pop_front();
+                continue;
+            };
+            if db.read(|conn| match super::mailbox(conn, &name)? {
+                Some(folder) => super::down_to_window(conn, &folder),
+                None => Ok(false),
+            })? {
+                work.pop_front();
+                continue;
+            }
+            let size = client.fill_page().clamp(1, 500);
+            match extend(client, db, &name, view, label.as_deref(), size, None) {
+                Ok(Extended::More) => work.rotate_left(1),
+                Ok(_) => {
+                    work.pop_front();
+                }
+                Err(err) if waits(&err) => return Err(err),
+                Err(_) => {
+                    // Unsupported folders must not prevent the other downloads.
+                    eprintln!("maille: a folder could not be listed, will retry on the next fill");
+                    work.pop_front();
+                }
+            }
+            return Ok(Did::kept());
+        }
+        self.finished = true;
+        Ok(Did::kept())
+    }
+}
+
 fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manner: Manner) {
+    let archive = db.originals.load(Ordering::SeqCst);
+    let mut folders = FolderPass {
+        finished: !archive,
+        ..Default::default()
+    };
     let mut waits = Waits::new(manner, pace);
     let mut archiving = false;
     let mut passed = Passed::new();
@@ -966,6 +1059,20 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
                 break;
             }
         }
+        if archive && !super::originals::room(&db.path) {
+            let mut control = locked(&shared.control);
+            control.progress.stalled = Some(Stalled::LowDisk);
+            control.progress.step_since = None;
+            control.progress.retry_at = Some(SystemTime::now() + Duration::from_secs(60));
+            let (control, _) = shared
+                .wake
+                .wait_timeout_while(control, Duration::from_secs(60), |c| !c.stop && !c.paused)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if control.stop {
+                break;
+            }
+            continue;
+        }
         // Past the day's budget: no step until there is room again.
         if let Some(wait) = budget.wait(db) {
             eprintln!(
@@ -994,13 +1101,19 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
         if !downloads && manner == Manner::Eager {
             looks = RIGHT_TRIES;
         }
-        let overlaps = downloads && waits.eager(started);
+        let overlaps = downloads && folders.finished && waits.eager(started);
         let step = if archiving {
             Ok(Did::of(Step::Done))
+        } else if downloads && !folders.finished {
+            crate::quota::background_unless(&shared.hold, || folders.advance(client, db))
         } else if overlaps {
             overlap::keep_all(client, db, shared, &mut passed, &mut budget, &mut teller)
         } else {
             crate::quota::background_unless(&shared.hold, || step(client, db, &mut passed))
+        };
+        let step = match step {
+            Ok(did) if did.step == Step::Done && !folders.finished => Ok(Did::kept()),
+            step => step,
         };
         let renumbered = manner == Manner::Eager
             && rounds < RENUMBERED_ROUNDS
@@ -1036,7 +1149,16 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
             {
                 archiving = true;
                 crate::quota::background_unless(&shared.hold, || db.fetch_original(client))
-                    .map(|more| if more { Did::kept() } else { did })
+                    .and_then(|more| {
+                        if more {
+                            return Ok(Did::kept());
+                        }
+                        if db.pending_originals()? > 0 {
+                            // A deferred item is not a completed archive.
+                            anyhow::bail!("waiting for a deferred original");
+                        }
+                        Ok(did)
+                    })
             }
             step => step,
         };
@@ -1080,7 +1202,9 @@ fn run(client: &mail::Client, db: &MailStore, pace: Pace, shared: &Shared, manne
         control.progress.step_since = None;
         match step {
             Ok(did) if did.step == Step::Done => {
-                control.progress.done = true;
+                control.progress.done = !archive
+                    || (control.progress.originals_pending == 0
+                        && control.progress.without_messages == 0);
                 eprintln!(
                     "maille: older mail all kept ({} threads, {} passed over)",
                     control.progress.threads,

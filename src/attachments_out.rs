@@ -221,7 +221,9 @@ impl Maille {
     ) -> impl IntoElement {
         let id = ("save-all-files", of.base);
         let picked = self.picked_attachments(of).len();
-        let label = if picked > 0 {
+        let label = if of.files.len() == 1 {
+            t!("reading-download-one")
+        } else if picked > 0 {
             t!("reading-save-picked", n = picked)
         } else {
             t!("reading-save-all")
@@ -232,7 +234,7 @@ impl Maille {
             .any(|att| self.attachment_busy.get(&attachment_key(att)) == Some(&Fetch::Save));
         let tip = if self.save_to.ask {
             label.clone()
-        } else if picked > 0 {
+        } else if picked > 0 || of.files.len() == 1 {
             t!("reading-save-to", folder = self.save_to.name())
         } else {
             t!("reading-save-all-to", folder = self.save_to.name())
@@ -442,6 +444,9 @@ impl Maille {
     ) {
         let mut jobs = Vec::new();
         for (att, account) in files {
+            if att.size.max(1) > self.settings.attachment_limit_bytes() {
+                continue;
+            }
             let account = account.as_deref();
             if crate::eml_files::is_file(&att.message_id)
                 || (!self.is_demo() && self.client_for(account).is_some())

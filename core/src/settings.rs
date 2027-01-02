@@ -18,6 +18,14 @@ pub struct MarkingPolicy {
 }
 
 impl Settings {
+    pub fn attachment_limit_bytes(&self) -> u64 {
+        match self.attachment_limit_mb {
+            255 => u64::MAX,
+            mb @ (0 | 2 | 5 | 10) => u64::from(mb) * 1024 * 1024,
+            _ => 2 * 1024 * 1024,
+        }
+    }
+
     // Older installations have one policy. Keep it as the baseline until a
     // particular sender's settings are edited, then keep a full independent copy.
     pub fn marking_for(&self, account: &str) -> MarkingPolicy {
@@ -44,6 +52,10 @@ impl Settings {
             self.marking_accounts.insert(account.to_owned(), policy);
         }
     }
+}
+
+fn legacy_history() -> bool {
+    false
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -233,13 +245,12 @@ pub struct Settings {
     /// languages never break an older one.
     #[serde(default)]
     pub language: Option<String>,
-    /// "Keep mail on this Mac for": how long an account's mail database keeps mail and how
-    /// far back the background fill goes (`MailStore::set_window` with it), for every
-    /// account without one of its own in `keep_mail_for`. One year unless chosen (settings
-    /// kept before it too).
+    /// Default download horizon. Older installs used OneYear.
     pub keep_mail: crate::mailstore::Window,
-    /// Accounts explicitly opted into readable local RFC 5322 files.
-    pub eml_accounts: std::collections::BTreeSet<String>,
+    #[serde(default = "legacy_history")]
+    pub full_history_default: bool,
+    /// Per file. Zero means manual only and 255 means all sizes.
+    pub attachment_limit_mb: u8,
     /// "Keep mail on this Mac for", chosen for one account: by account id. Read and change
     /// it through `keep_mail_of` and `set_keep_mail_of`.
     pub keep_mail_for: std::collections::HashMap<String, crate::mailstore::Window>,
@@ -1645,9 +1656,10 @@ impl Default for Settings {
             reader_text: TextSize::Default,
             interface_zoom: full_size(),
             language: None,
-            keep_mail: crate::mailstore::Window::default(),
+            keep_mail: crate::mailstore::Window::Everything,
             keep_mail_for: Default::default(),
-            eml_accounts: Default::default(),
+            full_history_default: true,
+            attachment_limit_mb: 2,
             smime: Default::default(),
             openpgp: Default::default(),
             scheme: Default::default(),
@@ -2630,6 +2642,12 @@ impl Settings {
     /// first (and default) signature. Done once, when there are accounts to give it to; the
     /// old text is emptied so a signature deleted later stays deleted.
     pub fn migrate(&mut self) {
+        if !self.full_history_default {
+            if self.keep_mail == crate::mailstore::Window::OneYear {
+                self.keep_mail = crate::mailstore::Window::Everything;
+            }
+            self.full_history_default = true;
+        }
         self.migrate_spaces();
         self.avatar_sources = crate::avatars::normalize(&self.avatar_sources);
         self.images_from = crate::remote_images::normalize(&self.images_from);
@@ -3750,9 +3768,9 @@ mod tests {
     }
 
     #[test]
-    fn mail_is_kept_a_year_unless_chosen() {
+    fn all_mail_is_kept_unless_chosen() {
         let kept_before: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(kept_before.keep_mail, crate::mailstore::Window::OneYear);
+        assert_eq!(kept_before.keep_mail, crate::mailstore::Window::Everything);
         let chosen = Settings {
             keep_mail: crate::mailstore::Window::FiveYears,
             ..Settings::default()
@@ -5040,6 +5058,23 @@ mod tests {
     }
 
     #[test]
+    fn archive_default_migrates_once_and_keeps_per_account_choices() {
+        use crate::mailstore::Window;
+        let mut old: Settings =
+            serde_json::from_str(r#"{"keep_mail":"OneYear","keep_mail_for":{"a":"OneWeek"}}"#)
+                .unwrap();
+        old.migrate();
+        assert_eq!(old.keep_mail_of("b"), Window::Everything);
+        assert_eq!(old.keep_mail_of("a"), Window::OneWeek);
+        old.keep_mail = Window::OneYear;
+        let mut again: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+        again.migrate();
+        assert_eq!(again.keep_mail, Window::OneYear);
+        assert_eq!(Settings::default().keep_mail, Window::Everything);
+    }
+
+    #[test]
     fn a_folder_does_one_job_and_the_inbox_is_the_servers() {
         use crate::mail::Role;
         let mut chosen = Mailboxes::default();
@@ -5061,6 +5096,24 @@ mod tests {
             !serde_json::to_string(&account)
                 .unwrap()
                 .contains("mailboxes")
+        );
+    }
+}
+
+#[test]
+fn attachment_download_policy_defaults_and_choices() {
+    let mut s: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(s.attachment_limit_bytes(), 2 * 1024 * 1024);
+    for mb in [0, 2, 5, 10, 255, 42] {
+        s.attachment_limit_mb = mb;
+        let loaded: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(
+            loaded.attachment_limit_bytes(),
+            match mb {
+                255 => u64::MAX,
+                42 => 2 * 1024 * 1024,
+                _ => u64::from(mb) * 1024 * 1024,
+            }
         );
     }
 }

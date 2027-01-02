@@ -3374,6 +3374,7 @@ impl SettingsWindow {
 
     fn general(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let n = self.owner.read(cx);
+        let attachment_limit = n.settings.attachment_limit_mb;
         let (login, every, save_to) = (n.login_item, n.settings.check_every, n.save_to.clone());
         let login_row = self.setting_row(
             t,
@@ -3519,7 +3520,47 @@ impl SettingsWindow {
                     cx.notify();
                 })),
         );
-        let mut rows = vec![tray_row, every_row, save_row];
+        const LIMITS: [u8; 5] = [0, 2, 5, 10, 255];
+        let limit = setting!(
+            General,
+            "attachment-limit",
+            "settings-attachment-limit",
+            "settings-attachment-limit-detail",
+            keywords = ["attachments", "download", "size", "ekler", "boyut"]
+        );
+        let manual = t!("settings-attachment-manual");
+        let all = t!("settings-attachment-all");
+        let limit_row = row(
+            t,
+            &limit.label(),
+            &limit.detail(),
+            self.choice_with(
+                t,
+                limit.id,
+                &limit.label(),
+                &[manual.as_ref(), "2 MB", "5 MB", "10 MB", all.as_ref()],
+                LIMITS
+                    .iter()
+                    .position(|&mb| mb == attachment_limit)
+                    .unwrap_or(1),
+                cx,
+                |this, i, cx| {
+                    this.owner.update(cx, |n, cx| {
+                        if n.settings.attachment_limit_mb == LIMITS[i] {
+                            return;
+                        }
+                        n.settings.attachment_limit_mb = LIMITS[i];
+                        for db in n.dbs.values() {
+                            db.set_attachment_limit(n.settings.attachment_limit_bytes());
+                        }
+                        n.save_settings(cx);
+                        n.apply_keep_mail(cx);
+                    });
+                    cx.notify();
+                },
+            ),
+        );
+        let mut rows = vec![tray_row, every_row, limit_row, save_row];
         if crate::system::can_open_at_login() {
             rows.insert(0, login_row);
         }
@@ -8773,42 +8814,16 @@ impl SettingsWindow {
             let keep = owner.settings.keep_mail_of(account);
             let kept = owner.kept_hint(account);
             let id = Some(account.to_string());
-            self.keep_mail_row(t, "keep-mail-account", id, keep, "", kept, cx)
+            self.keep_mail_row(
+                t,
+                "keep-mail-account",
+                id,
+                keep,
+                &t!("settings-account-horizon-detail"),
+                kept,
+                cx,
+            )
         };
-        let enabled = self.owner.read(cx).settings.eml_accounts.contains(account);
-        let archive_account = account.to_string();
-        let original_row = self.setting_row(
-            t,
-            setting!(
-                Accounts,
-                "account-eml",
-                "settings-account-eml",
-                "settings-account-eml-detail",
-                keywords = ["eml", "offline", "archive"],
-                target_id = edit_account_target,
-                available = has_account
-            ),
-            |id| {
-                switch(t, id, enabled)
-                    .stop(self.stops.get(id, cx).tab_stop(true).round(10.5), t)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.owner.update(cx, |n, cx| {
-                            let on = if n.settings.eml_accounts.remove(&archive_account) {
-                                false
-                            } else {
-                                n.settings.eml_accounts.insert(archive_account.clone());
-                                true
-                            };
-                            if let Some(db) = n.db_of(&archive_account) {
-                                db.enable_originals(on);
-                            }
-                            n.save_settings(cx);
-                            n.refill(std::slice::from_ref(&archive_account), cx);
-                            cx.notify();
-                        });
-                    }))
-            },
-        );
         let mine = usage.of(account).copied().unwrap_or_default();
         let size = crate::storage::size(mine.bytes);
         let detail = match mine.kept {
@@ -8930,7 +8945,7 @@ impl SettingsWindow {
                 )
                 .label(),
             ),
-            vec![keep_row, original_row, used_row, clear_row],
+            vec![keep_row, used_row, clear_row],
         ))
     }
 

@@ -2822,6 +2822,9 @@ impl Maille {
             if current_now {
                 this.feed_checked(&id, checked.as_ref().err(), cx);
                 if let Ok((at, alerts, changed, unread, rows, counts)) = checked {
+                    if changed {
+                        this.refill(std::slice::from_ref(&id), cx);
+                    }
                     // Checked meanwhile from the same place by the shown account's loop
                     // (around a switch): what came in was told there, so it is not told
                     // twice, and the place it reached is not taken back.
@@ -5435,6 +5438,12 @@ impl Maille {
         let generation = self.account_gen;
         let count = if from_top {
             self.loaded_count() + 30
+        } else if !asked.is_empty()
+            && asked
+                .iter()
+                .all(|(_, _, _, token, _, _)| kept::as_kept(token).is_some())
+        {
+            (256 / asked.len()).clamp(30, 128)
         } else {
             30
         };
@@ -5561,13 +5570,39 @@ impl Maille {
         .detach();
     }
 
+    /// Warm a bounded working set, including the combined inbox. The account
+    /// workers independently fetch the entire history even for unopened folders.
+    pub(super) fn preload_mailbox(&self) -> bool {
+        if self.open_group.is_some()
+            || self.mailbox.base() == View::Search
+            || self.is_demo()
+            || self.loading_more
+            || self.fetching()
+            || self.more().is_none()
+            || self.page_failures != 0
+            || self.mails.len() >= 1024
+        {
+            return false;
+        }
+        if self.mailbox.is_every() {
+            return self.all_next.get(&self.mailbox).is_some_and(|pages| {
+                !pages.is_empty() && pages.values().all(|token| kept::as_kept(token).is_some())
+            });
+        }
+        self.more().and_then(|t| kept::as_kept(t)).is_some()
+    }
+
     /// The next page is due: what is left below the list's view is less than a few of its
     /// heights. In points, so it holds at any interface zoom. Never before the list has
     /// been laid out (its height is not known yet).
     pub(super) fn near_list_end(&self) -> bool {
         let left =
             from_screen(self.list_scroll.max_offset().y) + from_screen(self.list_scroll.offset().y);
-        page_due(left, from_screen(self.list_scroll.bounds().size.height))
+        let height = from_screen(self.list_scroll.bounds().size.height);
+        // Once the initial working set is present, stay ahead of fast wheel
+        // and scrollbar movement without growing every open list indefinitely.
+        let local = self.more().and_then(|token| kept::as_kept(token)).is_some();
+        page_due(left, height) || (height > 0. && local && left < 10. * height)
     }
 
     /// Whether the list has a height yet (it is laid out once drawn).
@@ -5962,13 +5997,13 @@ fn every_kept(
     messages: bool,
 ) -> anyhow::Result<(EveryPart, bool)> {
     let view = view.base();
-    timed_step("reading what changed", || {
+    let synced = timed_step("reading what changed", || {
         maille_core::mailstore::sync(client, db, &[])
     })?;
     let page = timed_step("reading its rows", || {
         kept::rows_down_to(client, db, view, label_id, count, messages)
     })?;
-    let refills = kept::refills(&page, messages);
+    let refills = !synced.changed.is_empty() || synced.relisted || page.fetched;
     let unread = timed_step("counting its unread mail", || {
         listing::mailbox_count(client, view, label_id)
     });

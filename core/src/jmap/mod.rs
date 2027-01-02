@@ -1540,8 +1540,29 @@ impl Provider for Client {
         self.read_threads(ids)
     }
 
+    fn archive_threads(
+        &self,
+        ids: &[String],
+        raw: Option<&mut crate::mail::Originals>,
+    ) -> Vec<Result<Vec<Message>>> {
+        let messages = self.threads(ids);
+        if let Some(raw) = raw {
+            let cached = self.raw.lock().unwrap();
+            for message in messages.iter().flatten().flatten() {
+                if let Some((key, data)) = cached.iter().find(|(k, _)| k == &message.key) {
+                    raw.insert(key.clone(), data.clone());
+                }
+            }
+        }
+        messages
+    }
+
     fn fill_threads(&self) -> usize {
         50
+    }
+
+    fn archived_part(&self, raw: &[u8], id: &str) -> Option<Vec<u8>> {
+        crate::mime::attachment(raw, id, &self.keys())
     }
 
     fn download(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {

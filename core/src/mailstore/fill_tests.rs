@@ -446,3 +446,39 @@ fn every_kind_of_fill_reads_the_inboxs_older_mail_again() {
         remove(&db);
     }
 }
+
+#[test]
+fn desktop_fills_all_pages_and_bins_without_opening_or_scrolling() {
+    let db = store();
+    let fake = threads(67, 20 * DAY);
+    fake.fill_page.store(9, Ordering::SeqCst);
+    for (id, label) in [
+        ("sent", "SENT"),
+        ("spam", "SPAM"),
+        ("trash", "TRASH"),
+        ("filed", "Client"),
+    ] {
+        fake.add(Fake::thread(id, &[label], now_ms() - 2 * DAY));
+    }
+    db.start_archive(false);
+    let fill = Backfill::start(fake.clone(), db.clone(), FAST);
+    until("archive", || !fill.progress().running);
+    assert!(fill.progress().done, "{:?}", fill.progress());
+    assert_eq!(db.pending_originals().unwrap(), 0);
+    for id in ["sent", "spam", "trash", "filed", "t0", "t66"] {
+        assert!(db.original(&format!("{id}-1")).is_some(), "{id}");
+    }
+    fake.offline.store(true, Ordering::SeqCst);
+    for (view, label, n) in [
+        (View::Inbox, None, 67),
+        (View::Sent, None, 1),
+        (View::Spam, None, 1),
+        (View::Trash, None, 1),
+        (View::Label(0), Some("Client"), 1),
+    ] {
+        let page = super::page(&*fake, &db, view, label, None, 100).unwrap();
+        assert!(!page.fetched && !page.more, "{view:?}");
+        assert_eq!(page.rows.len(), n, "{view:?}");
+    }
+    remove(&db);
+}

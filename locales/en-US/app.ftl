@@ -328,3 +328,5 @@ app-cooldown-body = { $account } reached its mail service's limit. Maille retrie
 app-list-a11y = Conversations
 # The system's Open or Save window did not appear. { $error } is what the system said.
 app-file-window-failed = Could not open the file window: { $error }
+app-kept-originals = Conversations awaiting original files · { $count }
+app-kept-paused-low-disk = Low disk space. Downloads require more than 2 GB of free space.

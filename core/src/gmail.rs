@@ -3628,6 +3628,10 @@ impl Provider for Client {
     fn fill_threads(&self) -> usize {
         50
     }
+    fn archived_part(&self, raw: &[u8], id: &str) -> Option<Vec<u8>> {
+        crate::mime::attachment(raw, id, &self.keys())
+    }
+
     fn download(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
         Client::download(self, message_id, attachment_id)
     }

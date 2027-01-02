@@ -204,6 +204,8 @@ fn searched_offline(typed: &str, error: anyhow::Error) -> (bool, Vec<String>, bo
     fake.offline
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let loading = maille.update(cx, |maille, cx| {
+        // Exercise the server + local fallback path with a partial archive.
+        maille.settings.keep_mail = maille_core::mailstore::Window::OneYear;
         maille.search_unkept(typed, None, cx);
         maille.fail(error, cx);
         maille.status == Status::Loading
@@ -214,6 +216,27 @@ fn searched_offline(typed: &str, error: anyhow::Error) -> (bool, Vec<String>, bo
 }
 
 #[test]
+fn default_complete_archive_answers_offline_without_a_server_search() {
+    let fake = lunch();
+    let mut app = gpui::TestAppContext::single();
+    let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
+    crate::app::app_tests::downloaded(&maille, cx);
+    fake.offline
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    maille.update(cx, |n, cx| {
+        assert_eq!(
+            n.settings.keep_mail_of(&n.account_id),
+            maille_core::mailstore::Window::Everything
+        );
+        n.search_unkept("lunch", None, cx);
+        assert!(!n.searching_here());
+    });
+    wait(cx, Duration::from_secs(2));
+    assert_eq!(rows(&maille, cx), ["lunch"]);
+    assert!(!maille.read_with(cx, |n, _| matches!(n.status, Status::Failed(_))));
+}
+
+#[test]
 fn a_search_says_it_is_looking_until_the_kept_mail_is_looked_through() {
     use crate::app::a11y_tests::{A11yTree, redraw, screen_reader_on};
     let fake = lunch();
@@ -221,6 +244,8 @@ fn a_search_says_it_is_looking_until_the_kept_mail_is_looked_through() {
     let (_one, _, maille, cx) = launched_with(&mut app, std::slice::from_ref(&fake));
     crate::app::app_tests::downloaded(&maille, cx);
     maille.update(cx, |maille, cx| {
+        // A complete archive answers locally without starting a server search.
+        maille.settings.keep_mail = maille_core::mailstore::Window::OneYear;
         maille.search_unkept("lunch", None, cx);
         assert!(maille.searching_here());
     });

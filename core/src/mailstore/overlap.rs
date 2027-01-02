@@ -105,6 +105,7 @@ struct Fetched {
     /// Their rows as they were before.
     before: Vec<Option<Row>>,
     messages: Vec<Result<Vec<mail::Message>>>,
+    raw: mail::Originals,
     _bytes: Taken<'static>,
 }
 
@@ -191,7 +192,7 @@ impl Overlap<'_> {
     fn fetch_step(&self, mut ids: Vec<String>) -> Result<Fetched> {
         let before = self.db.threads(&ids)?;
         let started = Instant::now();
-        let messages = self.client.threads(&ids);
+        let (messages, raw) = self.db.archive_batch(self.client, &ids);
         let took = started.elapsed();
         if took >= SLOW_STEP {
             eprintln!(
@@ -214,6 +215,7 @@ impl Overlap<'_> {
             ids,
             before,
             messages,
+            raw,
             _bytes: WAITING.add(bytes),
         })
     }
@@ -274,7 +276,7 @@ pub(super) fn keep_all(
                     if steps == 1 {
                         note_done(client, db).ok();
                     }
-                    keep_fetched(db, &ids, step.before, step.messages)
+                    keep_fetched(db, &ids, step.before, step.messages, step.raw)
                 }
                 Err(error) => {
                     ids = Vec::new();
@@ -307,7 +309,7 @@ pub(super) fn keep_all(
                     failure = Some(error);
                 }
             }
-            if budget.count(client, db) {
+            if budget.count(client, db) || !super::originals::room(&db.path) {
                 plan.ending = true;
             }
             drop(plan);

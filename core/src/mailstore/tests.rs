@@ -6100,7 +6100,7 @@ fn large_bodies_round_trip_and_clear_with_the_store() {
 }
 
 #[test]
-fn original_copies_are_opt_in_exact_searchable_and_cleared() {
+fn desktop_originals_are_automatic_exact_searchable_and_cleared() {
     let db = MailStore::temp();
     let fake = fake_with(&[("a", &["INBOX"], 1_000)]);
     page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
@@ -6115,16 +6115,31 @@ fn original_copies_are_opt_in_exact_searchable_and_cleared() {
     db.keep_thread("a", messages).unwrap();
     assert!(!db.fetch_original(&*fake).unwrap());
     assert!(db.original(key).is_none());
-    db.enable_originals(true);
+    db.start_archive(false);
     assert!(db.fetch_original(&*fake).unwrap());
     assert_eq!(db.original(key).as_deref(), Some(raw.as_slice()));
-    assert!(db.fetch_original(&*fake).unwrap());
+    assert_eq!(db.pending_originals().unwrap(), 0);
     assert!(!db.fetch_original(&*fake).unwrap());
     assert_eq!(ids(&db.typed("attachmentneedle", 10).unwrap()), ["a"]);
     let dir = db.path().with_file_name("originals");
     assert!(dir.is_dir());
-    db.enable_originals(false);
+    let filename = std::fs::read_dir(&dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let file = std::fs::read_dir(filename)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(file, b"damaged").unwrap();
     assert!(db.original(key).is_none());
+    assert_eq!(db.pending_originals().unwrap(), 1);
+    assert!(db.fetch_original(&*fake).unwrap());
+    assert_eq!(db.original(key).as_deref(), Some(raw.as_slice()));
     db.clear_soon();
     assert_eq!(db.counts().unwrap(), (0, 0));
     assert!(!dir.exists());
@@ -6207,4 +6222,57 @@ fn upgrade_to_incremental_fill_preserves_kept_mail() {
     assert!(again.thread("t1").unwrap().unwrap().loaded);
     assert_eq!(again.wanted(2).unwrap(), ["t0", "t2"]);
     remove_db(&again);
+}
+
+#[test]
+fn batched_wire_messages_link_only_with_an_unchanged_row() {
+    let db = MailStore::temp();
+    db.start_archive(false);
+    let fake = fake_with(&[("a", &["INBOX"], 1000)]);
+    page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
+    let ids = vec!["a".to_owned()];
+    let raw = b"From: a@example.com\r\nSubject: Batch\r\n\r\nhello".to_vec();
+    let messages = fake.threads(&ids);
+    let key = messages[0].as_ref().unwrap()[0].key.clone();
+    let originals = HashMap::from([(key.clone(), Arc::new(raw.clone()))]);
+    backfill::keep_fetched(&db, &ids, db.threads(&ids).unwrap(), messages, originals).unwrap();
+    assert_eq!(db.pending_originals().unwrap(), 0);
+    assert_eq!(db.original(&key), Some(raw));
+    assert!(!db.fetch_original(&*fake).unwrap());
+    remove_db(&db);
+}
+
+#[test]
+fn archived_html_is_reconstructed_exactly_from_the_eml_after_reopen() {
+    let store = Store::temp();
+    let db = MailStore::for_store(&store).unwrap();
+    db.start_archive(false);
+    let fake = fake_with(&[("a", &["INBOX"], 1000)]);
+    page(&*fake, &db, View::Inbox, None, None, 10).unwrap();
+    let mut messages = fake.thread("a").unwrap();
+    let raw=format!("From: a@example.com\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body>{}</body></html>", "maille ".repeat(12000)).into_bytes();
+    let html = crate::mime::archive_html(&raw).unwrap();
+    messages[0].html = Some(html.clone());
+    let key = messages[0].key.clone();
+    let ids = vec!["a".to_owned()];
+    let originals = HashMap::from([(key, Arc::new(raw))]);
+    backfill::keep_fetched(
+        &db,
+        &ids,
+        db.threads(&ids).unwrap(),
+        vec![Ok(messages)],
+        originals,
+    )
+    .unwrap();
+    let stored: i64 = db
+        .read(|conn| Ok(conn.query_row("SELECT length(html) FROM contents", [], |row| row.get(0))?))
+        .unwrap();
+    assert_eq!(stored, 97);
+    db.close();
+    let reopened = MailStore::for_store(&store).unwrap();
+    assert_eq!(
+        reopened.thread("a").unwrap().unwrap().html.as_deref(),
+        Some(html.as_str())
+    );
+    remove_db(&reopened);
 }

@@ -1,5 +1,12 @@
 # Maille değişiklikleri
 
+## 0.4.0
+
+- Eklerin otomatik indirme sınırı Ayarlar → Genel bölümünden seçilir. Varsayılan 2 MB, diğer seçenekler Kapalı, 5 MB, 10 MB ve Tümü. Sınır dosya başına uygulanır. İletideki **Eki indir** veya **Tüm ekleri indir** düğmeleriyle büyük dosyalar da alınabilir. Birden fazla ek arasından seçim yapıldığında yalnızca seçilenler indirilir.
+- İndirme süresi varsayılan olarak Tümü oldu. Hesaplara özel süreler korunur. Posta geçmişi klasörleri tek tek ziyaret etmeden arka planda alınır. Liste, ekranda görünen bölümden ilerideki satırları da önceden okur.
+- Tam iletiler otomatik olarak ayrı EML dosyalarında saklanır. Büyük ekler bekletildiğinde ileti metni ve ek bilgileri kullanılabilir. Eksik içerik tam EML olarak kaydedilmez. Bazı sunucular ve imzalı iletiler tüm iletiyi aktarmayı gerektirebilir. Yerel posta temizlendiğinde çevrimdışı kopyalar da silinir.
+- Windows kurulumunda oturum açıldığında başlatma varsayılan olarak açıktır. Kullanıcı sonradan kapatabilir. Diskte 2 GB veya daha az boş yer kaldığında arka plandaki arşiv indirme işlemi duraklar.
+
 ## 0.3.3
 
 - Alıcı aramasında Kime ve Bilgi alanları aynı hesapta ayrı tutulur. Eşleşmeyen uzun yazışmaların gövdelerini açmadan elemek mümkün. Eski iletiler uygulama boşta kaldıkça küçük gruplar halinde hazırlanır. İşlem tamamlanana kadar mevcut arama yöntemi kullanılabilir.

@@ -6,7 +6,7 @@ Maille, Rust ve GPUI ile yazılmış bir masaüstü e-posta istemcisidir. Window
 
 ## Windows kurulumu
 
-Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.1.94.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
+Windows 10 veya 11 yüklü 64 bit bir bilgisayarda `Maille-Setup-0.4.0.exe` dosyasını açın. Kurulum dilini seçin ve isterseniz masaüstü kısayolunu işaretleyin. Kurulumdan sonra Başlat menüsünden **Maille** uygulamasını açın. WebView2 eksikse kurulum bu bileşeni Microsoft’tan indirir. Uygulamayı kaldırdığınızda yerel posta ve ayarlar korunur.
 
 Kurulum dosyası kaynak kodu arşivine dahil değildir. Yerel derlemede `dist` klasöründe oluşturulur.
 
@@ -16,6 +16,8 @@ Kurulum dosyası kaynak kodu arşivine dahil değildir. Yerel derlemede `dist` k
 - **Outlook 2016** temasını Ayarlar → Görünüm → Renkler bölümünden seçin. Klasik görünüm için açık modu kullanın.
 - **Kaydırma çubukları** kaydırılabilir içerikte varsayılan olarak görünür. Görünüm bölümünden kapatabilirsiniz.
 - **Gizlilik derecesi** seçeneğini Ayarlar → Yazma bölümünden açın. Kurum adını ve beş derecenin metnini burada düzenleyebilirsiniz. Boş bırakılan alanlarda özgün etiketler kullanılır. Gönder veya Daha sonra gönder seçildiğinde Tasnif Dışı seçili gelir. 1–5 ile bir derece, 0 ile Etiketsiz seçilebilir. Enter onaylar, Esc taslağa döner. Mevcut etiketi koruma açıksa yanıt ve iletmelerde tanınan derece yeniden sorulmaz. Etiket iletiyi şifrelemez veya erişimi kısıtlamaz.
+- **İlk eşitleme** tüm posta geçmişini arka planda indirir. Klasörleri tek tek açmanız gerekmez. Süreyi her hesap için değiştirebilirsiniz. Sağlayıcının hız ve kota sınırlarına göre ilk eşitleme zaman alabilir.
+- **Ekleri otomatik indir** ayarı Ayarlar → Genel bölümündedir. Varsayılan sınır her dosya için 2 MB’dir. Kapalı, 5 MB, 10 MB ve Tümü seçenekleri de vardır. İletide **Eki indir** ya da **Tüm ekleri indir** düğmesini kullanabilirsiniz. Birkaç ek seçerseniz yalnızca seçtikleriniz indirilir. Henüz indirilmemiş dosyalar için internet bağlantısı gerekir.
 - **İletiyi ek olarak gönderme** için listedeki iletiyi açık yazma penceresine sürükleyin. Her seçili satırdan bir özgün `.eml` dosyası eklenir. Gruplu konuşmada yalnızca son görünen ileti alınır. Özgün iletinin ekleri ve başlıkları da paylaşılır. Ek hazırlandıktan sonra alıcıları kontrol edip gönderin.
 
 ## Geliştirme

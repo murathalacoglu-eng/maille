@@ -46,10 +46,12 @@ pub(super) type Missing = Arc<Mutex<HashMap<i64, String>>>;
 pub(super) fn register(
     db: &Connection,
     store: Option<&Store>,
+    path: &Path,
     writer: bool,
     missing: Missing,
 ) -> Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DIRECTONLY;
+    let path = path.to_owned();
     let records = store.map(Store::reader);
     db.create_scalar_function("mail_unpack", 2, flags, move |ctx| {
         let value = ctx.get_raw(0);
@@ -58,12 +60,16 @@ pub(super) fn register(
             ValueRef::Blob(k) => (k, true),
             _ => return Ok(Value::Null),
         };
-        let body = std::str::from_utf8(bytes)
-            .ok()
-            .and_then(|key| load(records.as_ref()?, key));
+        let body = std::str::from_utf8(bytes).ok().and_then(|key| {
+            if html && originals::is_source(key) {
+                originals::load_html(&path, key)
+            } else {
+                load(records.as_ref()?, key)
+            }
+        });
         if body.is_none()
             && let Ok(name) = std::str::from_utf8(bytes)
-            && valid(name)
+            && (valid(name) || (html && originals::is_source(name)))
         {
             let mut queue = locked(&missing);
             if queue.len() < 512 {

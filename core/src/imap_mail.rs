@@ -6874,7 +6874,7 @@ impl Client {
             let key = message_key(&folder.name, validity, uid);
             let raw = match fetched.remove(&key) {
                 Some(raw) => raw,
-                None => self.raw(&key)?,
+                None => self.read_limited(&folder, validity, uid, entry.size, &key)?,
             };
             if let Some(mut message) =
                 crate::mime::message(&raw, &key, &self.receiver(), &self.keys())
@@ -8895,6 +8895,7 @@ impl Client {
         at: usize,
         wanted: &mut [Vec<Wanted>],
         open: &mut Option<usize>,
+        limit: Option<u64>,
     ) -> Result<()> {
         if self.sizes_doubted.load(Ordering::Relaxed) {
             return Ok(());
@@ -8932,9 +8933,14 @@ impl Client {
         for w in &mut theirs {
             w.size = w.size.or(sizes.get(&w.uid).map(|size| *size as usize));
         }
+        // A small message can be archived in one request. Inspect larger
+        // messages before requesting any bodies, using the per-file policy.
         let large: Vec<u32> = theirs
             .iter()
-            .filter(|w| w.size > Some(SLIM_FROM))
+            .filter(|w| match limit {
+                Some(limit) => w.size.is_none_or(|size| size as u64 > limit),
+                None => w.size > Some(SLIM_FROM),
+            })
             .map(|w| w.uid)
             .collect();
         let mut slims: HashMap<u32, Slim> = HashMap::new();
@@ -8947,7 +8953,7 @@ impl Client {
                 "(UID BODYSTRUCTURE)",
                 &mut |fetch| {
                     if let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure())
-                        && let Some(slim) = Slim::of(structure)
+                        && let Some(slim) = Slim::limited(structure, limit)
                     {
                         slims.insert(uid, slim);
                     }
@@ -9086,6 +9092,53 @@ impl Client {
     }
 
     /// A message's raw content, from memory or the server.
+    fn archive_limit(&self) -> Option<u64> {
+        self.kept_db
+            .lock()
+            .unwrap()
+            .upgrade()?
+            .active_attachment_limit()
+    }
+
+    fn read_limited(
+        &self,
+        folder: &Folder,
+        validity: u32,
+        uid: u32,
+        size: Option<u32>,
+        key: &str,
+    ) -> Result<Arc<Vec<u8>>> {
+        if let Some(limit) = self.archive_limit()
+            && size.is_none_or(|s| u64::from(s) > limit)
+        {
+            let mut plan = None;
+            self.fetch_numbered(
+                folder,
+                validity,
+                &[uid],
+                "(UID BODYSTRUCTURE)",
+                &mut |fetch| {
+                    if fetch.uid == Some(uid) {
+                        plan = fetch
+                            .bodystructure()
+                            .and_then(|s| Slim::limited(s, Some(limit)));
+                    }
+                },
+            )?;
+            if let Some(plan) = plan {
+                let raw = self
+                    .with_free(|c| c.fetcher().slim(&folder.name, validity, uid, &plan))?
+                    .ok_or_else(|| {
+                        anyhow!("Could not fetch the message without its attachments")
+                    })?;
+                self.downloaded
+                    .fetch_add(raw.len() as u64, Ordering::Relaxed);
+                return Ok(Arc::new(raw));
+            }
+        }
+        self.raw(key)
+    }
+
     fn raw(&self, key: &str) -> Result<Arc<Vec<u8>>> {
         if let Some((_, raw)) = self.raw.lock().unwrap().iter().find(|(k, _)| k == key) {
             return Ok(raw.clone());
@@ -10237,6 +10290,18 @@ impl Provider for Client {
     /// whose messages had all come are given all the same, and each other fails with why.
     /// Otherwise one thread at a time, as `thread`.
     fn threads(&self, ids: &[String]) -> Vec<Result<Vec<Message>>> {
+        self.archive_threads(ids, None)
+    }
+
+    fn archived_part(&self, raw: &[u8], id: &str) -> Option<Vec<u8>> {
+        self.part(raw, id).ok()
+    }
+
+    fn archive_threads(
+        &self,
+        ids: &[String],
+        raw: Option<&mut crate::mail::Originals>,
+    ) -> Vec<Result<Vec<Message>>> {
         if crate::quota::current() != crate::quota::Priority::Background {
             return ids.iter().map(|id| self.thread(id)).collect();
         }
@@ -10318,7 +10383,14 @@ impl Provider for Client {
         let mut open = None;
         for (at, folder) in folders.iter().enumerate() {
             ended = self
-                .measure(folder, number(at), at, &mut wanted, &mut open)
+                .measure(
+                    folder,
+                    number(at),
+                    at,
+                    &mut wanted,
+                    &mut open,
+                    self.archive_limit(),
+                )
                 .err();
             if ended.is_some() {
                 break;
@@ -10354,6 +10426,15 @@ impl Provider for Client {
                     renumbered.insert(at);
                 }
                 Err(error) => ended = Some(error),
+            }
+        }
+        if let Some(raw) = raw {
+            // The reconstructed MIME with empty parts must never be archived.
+            for w in wanted.iter().flatten().filter(|w| w.slim.is_none()) {
+                let key = message_key(&folders[w.folder].name, number(w.folder), w.uid);
+                if let Some(data) = fetched.get(&key) {
+                    raw.insert(key, data.clone());
+                }
             }
         }
         let came = |wanted: &[Wanted], fetched: &HashMap<String, Arc<Vec<u8>>>| {
@@ -10404,6 +10485,40 @@ impl Provider for Client {
     }
 
     fn download(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
+        // Request the selected file without also fetching its siblings.
+        if let Ok(index) = attachment_id.parse::<usize>()
+            && self.archive_limit().is_some()
+        {
+            let (name, validity, uid) = parse_key(message_id)?;
+            let folder = Folder::own(name, Role::Label);
+            let mut plan = None;
+            self.fetch_numbered(
+                &folder,
+                validity,
+                &[uid],
+                "(UID BODYSTRUCTURE)",
+                &mut |fetch| {
+                    if fetch.uid == Some(uid) {
+                        plan = fetch
+                            .bodystructure()
+                            .and_then(|s| Slim::limited(s, Some(0)));
+                    }
+                },
+            )?;
+            if let Some(mut plan) = plan
+                && plan.part.include_file(&mut 0, index)
+                && let Some(raw) =
+                    self.with_free(|c| c.fetcher().slim(&folder.name, validity, uid, &plan))?
+            {
+                self.downloaded
+                    .fetch_add(raw.len() as u64, Ordering::Relaxed);
+                if let Ok(bytes) = self.part(&raw, attachment_id)
+                    && !bytes.is_empty()
+                {
+                    return Ok(bytes);
+                }
+            }
+        }
         self.part(&self.raw(message_id)?, attachment_id)
     }
 
@@ -11860,7 +11975,12 @@ impl Slim {
     /// `None` when the message is better fetched whole: signed or encrypted as a whole
     /// (what is signed must be as sent), a part the server describes oddly, or nothing
     /// large to leave out.
+    #[cfg(test)]
     fn of(structure: &::imap_proto::types::BodyStructure) -> Option<Slim> {
+        Self::limited(structure, None)
+    }
+
+    fn limited(structure: &::imap_proto::types::BodyStructure, limit: Option<u64>) -> Option<Slim> {
         use ::imap_proto::types::BodyStructure;
         let common = match structure {
             BodyStructure::Basic { common, .. }
@@ -11876,7 +11996,7 @@ impl Slim {
         }
         let mut bytes = 0;
         let mut pictures = crate::mail::INLINE_IMAGE_BUDGET;
-        let part = SlimPart::of(structure, Vec::new(), &mut bytes, &mut pictures)?;
+        let part = SlimPart::of(structure, Vec::new(), &mut bytes, &mut pictures, limit)?;
         part.leaves_out().then_some(Slim { part, bytes })
     }
 
@@ -11901,6 +12021,7 @@ impl SlimPart {
         path: Vec<u32>,
         bytes: &mut usize,
         pictures: &mut usize,
+        limit: Option<u64>,
     ) -> Option<SlimPart> {
         use ::imap_proto::types::BodyStructure;
         // A MIME header, about.
@@ -11922,7 +12043,7 @@ impl SlimPart {
                 for (at, body) in bodies.iter().enumerate() {
                     let mut place = path.clone();
                     place.push(at as u32 + 1);
-                    parts.push(SlimPart::of(body, place, bytes, pictures)?);
+                    parts.push(SlimPart::of(body, place, bytes, pictures, limit)?);
                 }
                 return Some(SlimPart::Many {
                     path,
@@ -11930,7 +12051,23 @@ impl SlimPart {
                     parts,
                 });
             }
-            // Text (the message itself, an invite) and attached messages: always.
+            BodyStructure::Text { common, other, .. }
+            | BodyStructure::Message { common, other, .. }
+                if limit.is_some()
+                    && (common
+                        .disposition
+                        .as_ref()
+                        .is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"))
+                        || common
+                            .ty
+                            .params
+                            .iter()
+                            .flatten()
+                            .any(|(name, _)| name.eq_ignore_ascii_case("name"))) =>
+            {
+                (Some(common), other)
+            }
+            // Never omit the body text.
             BodyStructure::Text { other, .. } | BodyStructure::Message { other, .. } => {
                 (None, other)
             }
@@ -11956,11 +12093,18 @@ impl SlimPart {
                 if picture {
                     *pictures -= size;
                 }
-                size <= SLIM_KEEPS
-                    || picture
-                    || kind == "application/ics"
-                    || kind.contains("pkcs7")
-                    || kind.contains("pgp")
+                if let Some(max) = limit {
+                    (!attached && picture)
+                        || kind.contains("pkcs7")
+                        || kind.contains("pgp")
+                        || (decoded_size(size, &other.transfer_encoding) as u64).max(1) <= max
+                } else {
+                    size <= SLIM_KEEPS
+                        || picture
+                        || kind == "application/ics"
+                        || kind.contains("pkcs7")
+                        || kind.contains("pgp")
+                }
             }
         };
         if keep {
@@ -11968,6 +12112,21 @@ impl SlimPart {
         }
         let left_out = (!keep).then(|| decoded_size(size, &other.transfer_encoding));
         Some(SlimPart::One { path, left_out })
+    }
+
+    // Attachment ids count the root and its descendants in MIME order.
+    // An attached message/rfc822 occupies exactly one slot in its parent.
+    fn include_file(&mut self, at: &mut usize, wanted: usize) -> bool {
+        let index = *at;
+        *at += 1;
+        match self {
+            SlimPart::One { left_out, .. } if index == wanted => {
+                *left_out = None;
+                true
+            }
+            SlimPart::One { .. } => false,
+            SlimPart::Many { parts, .. } => parts.iter_mut().any(|p| p.include_file(at, wanted)),
+        }
     }
 
     fn leaves_out(&self) -> bool {

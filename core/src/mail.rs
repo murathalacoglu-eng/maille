@@ -8,6 +8,8 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
+pub type Originals = std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>;
+
 /// Gmail refuses messages over 25 MB of attachments.
 pub const ATTACHMENT_LIMIT: u64 = 25 * 1024 * 1024;
 
@@ -3528,6 +3530,20 @@ pub trait Provider: Send + Sync {
         }
         all
     }
+    /// A fill can keep exact wire messages already received in a batch. Never
+    /// supply partial MIME, reconstructed mail or bytes belonging to another key.
+    fn archive_threads(
+        &self,
+        ids: &[String],
+        _raw: Option<&mut Originals>,
+    ) -> Vec<Result<Vec<Message>>> {
+        self.threads(ids)
+    }
+    /// Provider-specific attachment IDs must never be guessed from a filename.
+    fn archived_part(&self, _raw: &[u8], _id: &str) -> Option<Vec<u8>> {
+        None
+    }
+
     /// How many threads one step of the background fill fetches the messages of
     /// (`threads`): more where they come in a few requests whatever their number (IMAP).
     /// Not blocking.

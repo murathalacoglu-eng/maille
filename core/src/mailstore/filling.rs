@@ -29,6 +29,7 @@ pub(super) struct Read {
     html: Option<Shared<str>>,
     /// What its search entry has of them.
     words: Words,
+    originals: Vec<super::originals::Prepared>,
 }
 
 impl Read {
@@ -42,9 +43,31 @@ impl Read {
             newest_ms: listed.newest_ms,
             data: serde_json::to_vec(&content)?,
             words: Words::of(&content, row.html.as_deref()),
+            originals: Vec::new(),
             content,
             html: row.html,
         })
+    }
+
+    pub(super) fn prepare_originals(
+        &mut self,
+        db: &MailStore,
+        raw: &mut crate::mail::Originals,
+    ) -> Result<()> {
+        if !raw.is_empty() {
+            for key in super::originals::eligible(&self.content, db.attachment_limit()) {
+                if let Some(bytes) = raw.remove(&key).filter(|data| !data.is_empty()) {
+                    let html = if self.content.header.key == key {
+                        self.html.as_deref()
+                    } else {
+                        None
+                    };
+                    self.originals
+                        .push(super::originals::Prepared::new(db, key, &bytes, html)?);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn size(&self) -> usize {
@@ -83,6 +106,7 @@ fn put_reads(tx: &Transaction, read: &[Read]) -> Result<usize> {
     let mut kept = 0;
     for (row, read) in rows {
         if read.holds(tx, &row)? {
+            let thread = row.rowid;
             put_data(
                 tx,
                 &read.id,
@@ -91,7 +115,11 @@ fn put_reads(tx: &Transaction, read: &[Read]) -> Result<usize> {
                 &read.data,
                 read.html.as_deref(),
                 &read.words,
+                read.originals
+                    .iter()
+                    .find_map(|item| item.html_source.as_deref()),
             )?;
+            super::originals::link_batch(tx, thread, &read.content, &read.originals)?;
             kept += 1;
         }
     }
@@ -105,12 +133,19 @@ fn keep(connection: &mut Connection, read: &[Read]) -> Result<usize> {
     let together = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         in_transaction(connection, |tx| put_reads(tx, read))
     }));
+    for file in read.iter().flat_map(|r| &r.originals) {
+        file.finish(matches!(together, Ok(Ok(_))));
+    }
     if let Ok(Ok(kept)) = together {
         return Ok(kept);
     }
     let mut kept = 0;
     for read in read {
-        kept += in_transaction(connection, |tx| put_reads(tx, std::slice::from_ref(read)))?;
+        let result = in_transaction(connection, |tx| put_reads(tx, std::slice::from_ref(read)));
+        for file in &read.originals {
+            file.finish(result.is_ok());
+        }
+        kept += result?;
     }
     Ok(kept)
 }
@@ -349,6 +384,7 @@ impl MailStore {
                             &read.data,
                             html,
                             &read.words,
+                            None,
                         )?;
                     }
                 }

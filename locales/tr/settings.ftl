@@ -155,6 +155,10 @@ settings-check-every = Yeni postaları denetle
 # The choices of how often to check: "10 s", "1 min".
 settings-seconds = { $n } sn
 settings-minutes = { $n } dk
+settings-attachment-limit = Ekleri otomatik indir
+settings-attachment-limit-detail = Sınır her ek için ayrı uygulanır. Daha büyük ekleri ileti üzerinden indirebilirsiniz.
+settings-attachment-manual = Kapalı
+settings-attachment-all = Tümü
 settings-save-to = Ekleri şuraya kaydet
 settings-save-downloads = İndirilenler
 # The choice that picks a folder (before one is picked).
@@ -779,8 +783,7 @@ settings-account-shared-remove = Paylaşılan posta kutusunu kaldır
 settings-account-folder = Hesap klasörünü aç
 settings-account-folder-missing = Bu hesabın yerel klasörüne henüz erişilemiyor. İlk eşitlemeden sonra tekrar deneyin.
 settings-account-folder-ok = Tamam
-settings-account-eml = Özgün iletileri .eml dosyalarında sakla
-settings-account-eml-detail = Seçili dönemin iletilerini ekleriyle birlikte, doğrudan okunabilen dosyalar olarak indirir. Ek disk alanı ve internet kullanır. Kapatmak indirmeyi durdurur. Kopyaları silmek için yerel postayı temizleyin.
+settings-account-horizon-detail = İletiler bu süre boyunca cihazınızda tutulur. Büyük eklerin indirme sınırını Genel bölümünden değiştirebilirsiniz.
 settings-account-storage = Depolama
 settings-account-storage-here = Bu { -device } üzerinde
 # { $messages } is settings-messages; { $date } a month and year, such as "January 2025".
